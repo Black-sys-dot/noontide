@@ -11,6 +11,15 @@ npm run assets:validate   # checks assets/manifest.json
 ```
 Controls: click to capture mouse; WASD move, Shift run, Space jump, V toggle first/third person, hold ` (backtick) to fast-forward time. Full map in `docs/TECH.md` section 7.
 
+## Play the FPS micro v1 (current playable build)
+```
+npm install
+npm run dev        # then open http://localhost:5173/demo.html
+```
+Click to start. WASD move, Shift sprint, C crouch, left click fire, right click aim, R reload (auto-reloads when empty), Q field tonic (+35 vigour, 5 s cooldown), Esc pause.
+Survive the noon until dusk. Hollow Saints only move when unseen; the Noonwife can only be staggered, so find shade.
+Plan and scope: `docs/PLAN.md`. Asset credits: `public/assets/*/CREDITS.md` (CC0 sources), fonts under OFL.
+
 ## Docs
 - `docs/GDD.md` game design, Sunweight rules, monsters, ARG chains (incl. the Yellow Thread).
 - `docs/ART_BIBLE.md` palette, lighting, sky/cloud spec, post stack, asset concepts.
