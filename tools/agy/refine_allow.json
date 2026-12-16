@@ -1,0 +1,1 @@
+{"permissions":{"allow":["command(npm run build)","command(node src/fps/enemies/enemies.test.mjs)","command(node scripts/shot.mjs --views none --t 12 --out tools/agy/shots --batch tools/agy/refine_batch.json)"]}}

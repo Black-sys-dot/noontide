@@ -11,3 +11,7 @@ modal/_work/
 .claude/scheduled_tasks.lock
 __pycache__/
 *.pyc
+tools/agy/shots/
+tools/agy/*.log
+tools/agy/*.agylog
+tools/agy/*.pid

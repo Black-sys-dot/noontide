@@ -22,7 +22,7 @@ export function initFps(o) {
   if (!revRoot) return null;
   let wRoot = revRoot, PROF = CFG.profiles.revolver, ENERGY = false;
   const mute = Q.has('mute'), snd = createSound(mute), fx = createFx({ scene, heightAt });
-  const S = { loaded: Array(PROF.mag).fill(true), cur: 0, cylDeg: 0, cd: 0, since: 9, reload: null, started: false, paused: true, dead: false, ended: false, dayT: 0, hp: CFG.hp, noHurt: 0, kills: 0, shots: 0, cap: false, capEnemies: false, kickP: 0, kickV: 0, kickY: 0, smokeT: 0, cylRot: 0, cylTarget: 0, sens: 1, vol: 0.8, king: false, nwT: 0, spT: 2, nwDone: false, nwNext: 0 };
+  const S = { loaded: Array(PROF.mag).fill(true), cur: 0, cylDeg: 0, cd: 0, since: 9, reload: null, tonic: 0, started: false, paused: true, dead: false, ended: false, dayT: 0, hp: CFG.hp, noHurt: 0, kills: 0, shots: 0, cap: false, capEnemies: false, kickP: 0, kickV: 0, kickY: 0, smokeT: 0, cylRot: 0, cylTarget: 0, sens: 1, vol: 0.8, king: false, nwT: 0, spT: 2, nwDone: false, nwNext: 0 };
   const ammo = () => S.loaded.filter(Boolean).length;
   state.player.hp = CFG.hp; NOONWIFE.damage = CFG.noonwifeDamage; SAINT.damage = CFG.saintDamage;
   for (const id of ['hint', 'ctl']) document.getElementById(id)?.classList.add('hide');
@@ -169,7 +169,7 @@ export function initFps(o) {
       m.onHit({ damage: 0.001, weapon: 'revolver', weak: h.weak }); m.fpsPts = (m.fpsPts || 0) + (h.weak ? CFG.damageHeadMul : 1);
       fx.chipBurst(h.p, h.n, h.weak ? 26 : 16, 0xb9b3a4, 3.6, 1); fx.puff(h.p, 0xcfc9ba, 0.3, 0.9, new THREE.Vector3(0, 0.3, 0).addScaledVector(h.n, 0.6), 3, 0.45); fx.impactFlash(h.p.clone().addScaledVector(h.n, 0.15), ENERGY ? 0xff6ac0 : 0xdfe8ff);
       hud.hitMarker(h.weak); snd.hit('stone'); snd.marker(h.weak); if (ENERGY) h.p.y += 0;
-      if (m.fpsPts >= CFG.shatterPoints) { const n = fx.shatter(m.group, h.p); m.onHit({ damage: 1e9, weapon: 'revolver' }); if (m.group) m.group.visible = false; S.kills++; snd.crack(); fx.puff(h.p, 0xcfc9ba, 1.6, 1.8, new THREE.Vector3(0, 0.6, 0), 3.5, 0.55); hud.toast('Shattered', 1.4); return n; }
+      if (m.fpsPts >= CFG.shatterPoints) { const n = fx.shatter(m.group, h.p); m.onHit({ damage: 1e9, weapon: 'revolver' }); if (m.group) m.group.visible = false; S.kills++; snd.crack(); fx.puff(h.p, 0xcfc9ba, 1.6, 1.8, new THREE.Vector3(0, 0.6, 0), 3.5, 0.55); return n; }
     } else if (m.kind === 'noonwife') {
       m.fpsStagger = CFG.noonwifeStagger; m.fpsT = 0; m.fpsLock = m.pos.clone(); m.attackCd = Math.max(m.attackCd || 0, CFG.noonwifeStagger + 0.5);
       if (m.state === 'attack') { m.attackPhase = null; m.setState?.('recover'); }
@@ -195,7 +195,7 @@ export function initFps(o) {
     fx.muzzleFlash(); S.smokeT = 0.9; muzzleWorld(_mw); fx.setFlashLightPos(_mw);
     for (let i = 0; i < (ENERGY ? 1 : 3); i++) fx.puff(_mw, ENERGY ? 0xffc8e8 : 0xd9d6d0, 0.08 + i * 0.03, 1.6 + i * 0.3, new THREE.Vector3(rnd(-0.1, 0.1), 0.25, rnd(-0.1, 0.1)).add(_d.set(-Math.sin(C.yaw), 0, -Math.cos(C.yaw)).multiplyScalar(0.5)), 5, 0.35);
     const hs = hitscan(); if (ENERGY) { _d.set(-Math.sin(C.yaw) * Math.cos(C.pitch), Math.sin(C.pitch), -Math.cos(C.yaw) * Math.cos(C.pitch)); fx.bolt(_mw, hs ? hs.p : _mw.clone().addScaledVector(_d, 90)); }
-    applyHit(hs); hud.setAmmo(ammo(), S.cylDeg);
+    applyHit(hs); hud.setAmmo(ammo(), S.cylDeg); hud.fire?.();
     return true;
   }
   function reload() {
@@ -254,7 +254,7 @@ export function initFps(o) {
       if (m.group) m.group.rotation.x = -0.32 * Math.exp(-m.fpsT * 1.1) * Math.sin(Math.min(1, m.fpsT * 6) * Math.PI / 2); }
   }
 
-  let lowHp = 0, tN = 0; const tNow = () => tN;
+  let tN = 0, wasGrounded = true, minAirVy = 0, landY = 0, landV = 0; const tNow = () => tN;
   function update(dt) {
     const L = getLive();
     if (!S.paused && S.started && !S.dead && !S.ended) {
@@ -267,8 +267,14 @@ export function initFps(o) {
       if (!S.cap && hourNow() >= CFG.hourEnd) endGame();
       // re-cock click after the hammer falls
       if (!S.cocked && S.since > 0.16) { S.cocked = true; if (!ENERGY) snd.cock(); else snd.whine(true, 0.25); }
-      // spring camera kick
+      // spring camera kick + landing dip
       S.kickV += (-180 * S.kickP - 26.8 * S.kickV) * dt; S.kickP += S.kickV * dt; S.kickY *= Math.exp(-8 * dt);
+      if (dt > 0) {
+        if (!P.grounded) minAirVy = Math.min(minAirVy, P.vy || 0);
+        else if (!wasGrounded) { landV -= 0.24 * clamp(-minAirVy / 8.5, 0.3, 1); minAirVy = 0; }
+        wasGrounded = !!P.grounded;
+        landV += (-165 * landY - 19 * landV) * dt; landY = clamp(landY + landV * dt, -0.045, 0.025);
+      }
       S.cylRot += (S.cylTarget - S.cylRot) * (1 - Math.exp(-22 * dt));
       if (S.smokeT > 0) { S.smokeT -= dt; if (((S.smokeT * 12) | 0) !== (((S.smokeT + dt) * 12) | 0)) { muzzleWorld(_mw); fx.puff(_mw, 0xcfcdc8, 0.07, 1.4, new THREE.Vector3(rnd(-0.05, 0.05), 0.35, rnd(-0.05, 0.05)), 4.5, 0.22); } }
     }
@@ -278,8 +284,15 @@ export function initFps(o) {
     const ads = C.aimT, re = reloadEnv(), f = S.since;
     if (vm.visible) {
       const relDip = ENERGY && S.reload ? -0.025 * Math.sin(clamp(S.reload.t / 0.35) * Math.PI) - 0.02 * Math.sin(clamp((S.reload.t - 1.1) / 0.35) * Math.PI) : 0;
-      vmHolder.position.y += (ENERGY ? 0.080 : -0.06) * re * (1 - 0.5 * ads) + relDip; vmHolder.position.x += (ENERGY ? -0.045 : -0.03) * re; vmHolder.position.z += (ENERGY ? -0.02 : 0.02) * re;
-      vmHolder.rotation.z += (ENERGY ? -0.20 : -0.75) * re * (1 - 0.4 * ads); vmHolder.rotation.x += (ENERGY ? -0.34 : 0.28) * re - S.kickP * 0.9;
+      const idleW = (1 - clamp((P.speed || 0) / 1.5)) * (1 - 0.75 * ads);
+      const spdN = P.grounded ? clamp((P.speed || 0) / 6.0) * (1 - 0.45 * (P.crouch || 0)) : 0;
+      const moveAmp = spdN * (P.sprint ? 1.45 : 1.0) * (1 - 0.75 * ads), sprAmp = P.sprint ? spdN * (1 - 0.75 * ads) : 0;
+      const ph = P.phase || 0, dipS = 1 - 0.65 * ads;
+      vmHolder.position.y += (ENERGY ? 0.080 : -0.06) * re * (1 - 0.5 * ads) + relDip + Math.sin(tN * 1.6) * 0.0016 * idleW - Math.abs(Math.sin(ph)) * 0.004 * sprAmp + landY * dipS;
+      vmHolder.position.x += (ENERGY ? -0.045 : -0.03) * re + Math.sin(tN * 0.8) * 0.0011 * idleW;
+      vmHolder.position.z += (ENERGY ? -0.02 : 0.02) * re + Math.cos(2 * ph) * 0.0035 * moveAmp;
+      vmHolder.rotation.z += (ENERGY ? -0.20 : -0.75) * re * (1 - 0.4 * ads) + Math.sin(tN * 0.8) * 0.004 * idleW + Math.cos(ph) * 0.012 * sprAmp + landY * 0.5 * dipS;
+      vmHolder.rotation.x += (ENERGY ? -0.34 : 0.28) * re - S.kickP * 0.9 + Math.cos(tN * 1.6) * 0.0048 * idleW + Math.sin(2 * ph) * 0.009 * moveAmp + landY * 1.4 * dipS;
       vmHolder.rotation.y += (ENERGY ? 0.16 : 0.22) * re;
       if (f < 0.35) vmHolder.rotation.x -= 0.03 * Math.sin(clamp((f - 0.12) / 0.2) * Math.PI);
       if (ENERGY) {
@@ -316,9 +329,9 @@ export function initFps(o) {
       }
       muzzleWorld(_mw); fx.setFlashLightPos(_mw);
     }
-    hud.tick(dt, clamp(1 - state.player.hp / 45) * 0.55);
-    hud.setHp(state.player.hp); hud.setSun(state.sun.weight ?? 0, fmtClock(state.time.hour)); hud.showAim(ads > 0.5);
-    hud.setAmmo(ammo(), S.cylDeg);
+    hud.setHp(state.player.hp); hud.setTonic(S.tonic, CFG.tonicCooldown, state.player.hp);
+    hud.setSun(state.sun.weight ?? 0, fmtClock(state.time.hour), !!(L?.noonwife && !L.noonwife.removing));
+    hud.showAim(ads > 0.5); hud.setAmmo(ammo(), S.cylDeg); hud.tick(dt);
   }
 
   // --- capture scenarios: ?fpsdbg=<state> (or ?fpscap=<name>), simulated with fixed steps then frozen (see docs/INTEGRATION.md)
@@ -342,12 +355,20 @@ export function initFps(o) {
       if (name === 'flash') { run(0.3); fire(); run(0.022); }
       if (name === 'reload') { for (let i = 0; i < 3; i++) { fire(); run(0.4); } reload(); run(ENERGY ? 0.58 : 1.55); }
     } else if (name === 'chip' || name === 'shat1' || name === 'shat2' || name === 'saintshatter') {
-      const m = place('hollow_saint', 7, 0); run(0.6); aimAt(m, 1.2); run(0.4);
-      const shots = name === 'chip' ? 1 : 4; for (let i = 0; i < shots; i++) { aimAt(m, 1.2); run(0.05); fire(); run(i === shots - 1 ? 0 : CFG.fireInterval + 0.05); }
+      const m = place('hollow_saint', 7, 0); run(0.6); aimAt(m, 1.0); run(0.4);
+      const shots = name === 'chip' ? 1 : 4, maxShots = name === 'saintshatter' ? 6 : shots;
+      for (let i = 0; i < maxShots; i++) {
+        if (name === 'saintshatter' && (m.fpsPts || 0) >= CFG.shatterPoints) break;
+        aimAt(m, 1.0); run(0.05); fire();
+        const done = (name === 'saintshatter' && (m.fpsPts || 0) >= CFG.shatterPoints) || i === maxShots - 1;
+        run(done ? 0 : CFG.fireInterval + 0.05);
+      }
       run(name === 'chip' ? 0.12 : name === 'shat1' ? 0.1 : name === 'saintshatter' ? 0.45 : 0.85);
     } else if (name === 'nw') {
       const m = place('noonwife', 9, 0, { state: 'hunt', omenDur: 0 }); L.noonwife = m; run(1.2); aimAt(m, 1.7); run(0.2); fire(); run(0.35);
     } else if (name === 'hurt') { place('hollow_saint', 8, 2); run(0.5); bus.emit('player:hurt', { amount: 40, source: 'hollow_saint', hp: 60 }); state.player.hp = 60; run(0.15); }
+    else if (name === 'tonic') { place('hollow_saint', 13, 3); place('hollow_saint', 22, -6); run(1.0); state.player.hp = 45; hud.snapHp?.(45); tonic(); run(0.22); S.tonic = 2.5; }
+    else if (name === 'lowhp') { place('hollow_saint', 13, 3); place('hollow_saint', 22, -6); state.player.hp = 20; hud.snapHp?.(20); run(0.98); }
     else if (name === 'end') { S.ended = true; hud.overlay('end'); }
     else if (name === 'dead') { S.dead = true; hud.overlay('dead'); }
     else if (name === 'charm') { place('hollow_saint', 18, 3); run(0.6); fire(); run(0.11); }
@@ -373,23 +394,23 @@ export function initFps(o) {
     else if (name === 'king') { L.king = L.spawn('king_in_yellow', KING.x, KING.z, { mode: 'glimpse', ttl: 1e9 }, false); run(1); }
     if (Q.has('hide') && EN) for (const k of Q.get('hide').split(',')) { const r = EN._sub[k]?.root; if (r) r.visible = false; }
     if (Q.has('probe') && L) console.warn('cap', L.cast.map((m) => `${m.kind}:${m.state}@${(m.pos.x - P.x).toFixed(1)},${(m.pos.z - P.z).toFixed(1)} vis=${m.group?.visible} rm=${m.removing} yaw=${C.yaw.toFixed(2)}`).join(' | '));
-    vmS.swayX = vmS.swayY = vmS.swayVX = vmS.swayVY = 0; vmS.pyaw = C.yaw; vmS.ppitch = C.pitch; state.player.hp = Math.min(CFG.hp, state.player.hp > 1e5 ? CFG.hp : state.player.hp);
+    vmS.swayX = vmS.swayY = vmS.swayVX = vmS.swayVY = 0; vmS.pyaw = C.yaw; vmS.ppitch = C.pitch; landY = landV = minAirVy = 0; wasGrounded = true; state.player.hp = Math.min(CFG.hp, state.player.hp > 1e5 ? CFG.hp : state.player.hp);
     update(0); pause(true);
   }
-  function reset() { S.tonic = 0;
+  function reset() { S.tonic = 0; landY = landV = minAirVy = 0; wasGrounded = true;
     EN?.reset();
     S.loaded.fill(true); S.cur = 0; S.cd = 0; S.since = 9; S.reload = null;
     S.dead = false; S.ended = false; S.dayT = 0; S.noHurt = 0; S.kills = 0; S.shots = 0;
     state.player.hp = CFG.hp;
-    hud.setHp(CFG.hp); hud.setAmmo(ammo(), 0); hud.overlay(null);
+    hud.snapHp?.(CFG.hp); hud.setTonic?.(0, CFG.tonicCooldown, CFG.hp); hud.setAmmo(ammo(), 0); hud.overlay(null);
   }
   // Field tonic (Q): heals CFG.tonicHeal, unlimited uses, CFG.tonicCooldown seconds between uses
   function tonic() {
     if (!S.started || S.dead || S.ended || S.paused) return;
-    if ((S.tonic || 0) > 0) { hud.toast(`Tonic ready in ${Math.ceil(S.tonic)}s`, 1.2); return; }
+    if ((S.tonic || 0) > 0) return;
     if (state.player.hp >= CFG.hp) { hud.toast('Vigour already full', 1.2); return; }
     state.player.hp = Math.min(CFG.hp, state.player.hp + CFG.tonicHeal); S.tonic = CFG.tonicCooldown;
-    hud.toast(`Tonic  +${CFG.tonicHeal} vigour`, 1.5);
+    hud.heal?.(); snd.tonic?.();
   }
   return { S, fire, reload, tonic, reset, update, capture, drawViewmodel, hud, fx, snd, nodes: N, muzzle, get paused() { return S.paused; } };
 }
