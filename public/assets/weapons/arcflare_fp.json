@@ -1,0 +1,77 @@
+{
+  "file": "arcflare_fp.glb",
+  "units": "metres",
+  "forward": "-Z",
+  "up": "+Y",
+  "origin": "grip, roughly where the palm sits; gun length ~0.27 m, muzzle at about z=-0.19, rear at z=+0.08",
+  "tris": 23378,
+  "nodes": {
+    "arcflare": {
+      "role": "root"
+    },
+    "body": {
+      "role": "static body mesh (single material, 2048 atlas)"
+    },
+    "trigger": {
+      "pivot": [
+        0.0,
+        0.0165,
+        -0.039
+      ],
+      "axis": "X",
+      "note": "rotate about +X; pulling back = positive rotation about X (about 18 deg max)"
+    },
+    "muzzle_core": {
+      "pivot": [
+        0.0,
+        0.0495,
+        -0.1854
+      ],
+      "spin_axis": "Z",
+      "note": "emissive core; spin about local Z or pulse emissiveIntensity"
+    },
+    "emissive_strips": {
+      "pivot": [
+        0,
+        0,
+        0
+      ],
+      "note": "side strips, rear strip, cat emblems (pulse emissiveIntensity)"
+    },
+    "cell": {
+      "pivot": [
+        0.0,
+        -0.0585,
+        0.027
+      ],
+      "eject_dir": [
+        -0.0,
+        -0.94,
+        0.35
+      ],
+      "eject_dir_note": "slide this node along eject_dir (down and slightly rearward) ~0.09 m to eject; reverse to insert",
+      "travel_m": 0.09
+    },
+    "charm": {
+      "pivot": [
+        0.0,
+        0.0009,
+        -0.135
+      ],
+      "note": "empty at the ring; swing as pendulum about X (fore/aft) and Z (sway); children: charm_* meshes"
+    }
+  },
+  "muzzle_point": [
+    0.0,
+    0.0495,
+    -0.1935
+  ],
+  "materials": {
+    "arcflare_body": "baked albedo/ORM/normal atlas",
+    "glow_strip": "emissive 2.4",
+    "glow_core": "emissive 5.0",
+    "glow_core_hot": "emissive 7.0",
+    "glow_emblem": "emissive 3.2",
+    "charm_*": "flat colours"
+  }
+}

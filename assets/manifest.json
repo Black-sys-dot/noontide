@@ -1,0 +1,798 @@
+{
+  "meta": {
+    "version": 1,
+    "project": "NOONTIDE",
+    "style_suffix": "stylized realism, painterly hand-painted PBR look, sun-bleached palette of straw gold, chalk white and cool shadow tones only in the ambient light, slightly wrong uncanny over-bright mood, strong readable silhouette, mythic scale, high detail, 3D-asset concept art",
+    "pipeline": "concept image (Flux/SDXL) -> background removal -> image-to-3D (TRELLIS/Hunyuan3D) -> Blender headless cleanup, retopo to tri_budget, UV, bake, rig -> gltf-transform: meshopt + KTX2 (UASTC albedo/normal, ETC1S ORM)",
+    "output_path": "public/assets/<id>/<id>_lod<N>.glb  (+ <id>_concept.png kept under tools/out)",
+    "budget": {
+      "target_usd": 10,
+      "notes": "~26 image-to-3D assets x ~$0.25-0.45 incl. 2 reroll attempts, 9 image-only textures/sky ~$0.05 each. P1 first; stop at P2 if spent > $8. Reuse one warm Modal container per stage, A10G/L4 for images, A100 only for image-to-3D."
+    },
+    "yellow_thread_note": "king_in_yellow, pallid_mask, play_script_book, yellow_sign_stone support the original 'Yellow Thread' (GDD s9). Never reproduce modern depictions of the Yellow Sign.",
+    "default_negative": "blurry, low quality, text, watermark, signature, logo, cropped, multiple objects, background scene, cast shadow, ground plane, dramatic lighting, photo realistic skin pores, gore, blood, wounds, extra limbs, deformed, modern clothing, neon colors, oversaturated, anime, cartoon outline",
+    "priority_legend": {
+      "1": "hero",
+      "2": "core",
+      "3": "filler"
+    }
+  },
+  "assets": [
+    {
+      "id": "surveyor_hero",
+      "category": "character",
+      "priority": 1,
+      "concept_prompt": "single object, full body, three-quarter view, centered, isolated on a plain neutral flat light-grey background, even soft diffuse lighting, no cast shadows, no ground, clean silhouette, 1890s explorer 'The Surveyor', tall lean figure in a weathered long ochre-grey canvas coat with brass buttons, wide-brimmed sun-faded hat, round smoked-glass goggles pushed over the eyes, brass theodolite strapped upright on the back, leather satchel overflowing with rolled hand-drawn maps, leather gloves, tall boots with chalk dust, A-pose arms slightly away from body, human man with sun-weathered tanned skin, lower face fully covered by a dusty cream linen scarf pulled up to the round dark goggles, only a sliver of tanned skin visible under the hat brim, brown leather gloves on both hands, standing straight facing the camera with arms held slightly away from the body in a relaxed A-pose, legs apart, both hands and full coat hem visible, theodolite tripod-head clearly strapped upright on the back, humble heroic stance, character design turnaround sheet style, stylized realism, painterly hand-painted PBR look, sun-bleached palette of straw gold and chalk white with cool shadow tones only in the ambient light, slightly wrong uncanny over-bright mood, strong readable silhouette, mythic scale, high detail, 3D-asset concept art",
+      "negative_prompt": "blurry, low quality, text, watermark, signature, logo, cropped, multiple objects, background scene, cast shadow, ground plane, dramatic lighting, photo realistic skin pores, gore, blood, wounds, extra limbs, deformed, modern clothing, neon colors, oversaturated, anime, cartoon outline",
+      "tri_budget": [
+        30000,
+        12000,
+        4000
+      ],
+      "texture_res": 2048,
+      "needs_rig": true,
+      "rig_type": "humanoid",
+      "animations": [
+        "idle",
+        "walk",
+        "run",
+        "crouch_walk",
+        "jump",
+        "aim_revolver",
+        "aim_carbine",
+        "fire",
+        "reload",
+        "use_gear",
+        "hurt",
+        "death"
+      ],
+      "real_world_height_m": 1.78,
+      "notes": "Hero. Goggles are a separate mesh node named 'goggles' (toggle lens tint). Theodolite node 'theodolite'. Hat and coat tails need secondary-motion bones. Hands must accept weapon socket 'hand_R'."
+    },
+    {
+      "id": "noonwife",
+      "category": "monster",
+      "priority": 1,
+      "concept_prompt": "single object, full body, three-quarter view, centered, isolated on a plain neutral flat light-grey background, even soft diffuse lighting, no cast shadows, no ground, clean silhouette, The Noonwife, impossibly tall gaunt woman figure in long layered white linen dress and veil bleached by sun, 3.2 metres tall, elongated arms, face hidden behind a pale veil with a faint warm glow beneath, holding an oversized curved sickle with a bone-white blade, wheat stalks woven through her hair and hem, serene and terrifying, folklore midday spirit silhouette, hem trailing like dissolving heat haze, stylized realism, painterly hand-painted PBR look, sun-bleached palette of straw gold, chalk white and cool shadow tones only in the ambient light, slightly wrong uncanny over-bright mood, strong readable silhouette, mythic scale, high detail, 3D-asset concept art",
+      "negative_prompt": "blurry, low quality, text, watermark, signature, logo, cropped, multiple objects, background scene, cast shadow, ground plane, dramatic lighting, photo realistic skin pores, gore, blood, wounds, extra limbs, deformed, modern clothing, neon colors, oversaturated, anime, cartoon outline",
+      "tri_budget": [
+        35000,
+        12000,
+        3500
+      ],
+      "texture_res": 2048,
+      "needs_rig": false,
+      "rig_type": "none",
+      "animations": [],
+      "real_world_height_m": 3.2,
+      "notes": "Hero monster. Cloth/hem and veil are bone-driven (no cloth sim). Emissive channel for veil glow. White dress must stay below pure 1.0 albedo (max 0.92) so noon glare does not clip. [integration: static mesh; auto-rig finish failed on the tall/draped silhouette, procedural animation in engine]"
+    },
+    {
+      "id": "hollow_saint",
+      "category": "monster",
+      "priority": 1,
+      "concept_prompt": "single object, full body, three-quarter view, centered, isolated on a plain neutral flat light-grey background, even soft diffuse lighting, no cast shadows, no ground, clean silhouette, Hollow Saint, weathered pale limestone statue of a robed saint with a sorrowful serene face, hands clasped in prayer, 2.6 metres tall, cracks glowing faint warm light from inside, hollow dark eye sockets, moss-free sun-bleached stone, carved drapery folds, small stone halo ring broken at one point, ancient reliquary statue, stylized realism, painterly hand-painted PBR look, sun-bleached palette of straw gold, chalk white and cool shadow tones only in the ambient light, slightly wrong uncanny over-bright mood, strong readable silhouette, mythic scale, high detail, 3D-asset concept art",
+      "negative_prompt": "blurry, low quality, text, watermark, signature, logo, cropped, multiple objects, background scene, cast shadow, ground plane, dramatic lighting, photo realistic skin pores, gore, blood, wounds, extra limbs, deformed, modern clothing, neon colors, oversaturated, anime, cartoon outline",
+      "tri_budget": [
+        30000,
+        10000,
+        3000
+      ],
+      "texture_res": 2048,
+      "needs_rig": false,
+      "rig_type": "none",
+      "animations": [],
+      "real_world_height_m": 2.6,
+      "notes": "Moves in stuttering lurches (low-frame-rate keyed animation). Poses must be silhouette-readable when frozen. Weak-point node 'eye_crack'. [integration: static mesh; auto-rig finish failed on the tall/draped silhouette, procedural animation in engine]"
+    },
+    {
+      "id": "glarekin",
+      "category": "monster",
+      "priority": 1,
+      "concept_prompt": "single object, full body, three-quarter view, centered, isolated on a plain neutral flat light-grey background, even soft diffuse lighting, no cast shadows, no ground, clean silhouette, Glarekin, fast lean predatory creature made of refracted light and dark glass-like flesh, long limbs, low four-legged stalking pose, no face just a bright prism-shard head with a corona of spiky rays like a lens flare, semi-transparent body with dark core, shimmering heat-haze edges, creature half sun-glare half beast, stylized realism, painterly hand-painted PBR look, sun-bleached palette of straw gold, chalk white and cool shadow tones only in the ambient light, slightly wrong uncanny over-bright mood, strong readable silhouette, mythic scale, high detail, 3D-asset concept art",
+      "negative_prompt": "blurry, low quality, text, watermark, signature, logo, cropped, multiple objects, background scene, cast shadow, ground plane, dramatic lighting, photo realistic skin pores, gore, blood, wounds, extra limbs, deformed, modern clothing, neon colors, oversaturated, anime, cartoon outline",
+      "tri_budget": [
+        18000,
+        6000,
+        2000
+      ],
+      "texture_res": 1024,
+      "needs_rig": true,
+      "rig_type": "quadruped",
+      "animations": [
+        "idle",
+        "stalk",
+        "sprint",
+        "leap",
+        "bite",
+        "flinch",
+        "vanish"
+      ],
+      "real_world_height_m": 1.1,
+      "notes": "Rendered with custom glare shader: only visible in sun-glare cone or goggles. Provide separate 'core' mesh (dark) and 'shell' mesh (additive). Keep topology simple."
+    },
+    {
+      "id": "king_in_yellow",
+      "category": "monster",
+      "priority": 1,
+      "concept_prompt": "single object, full body, three-quarter view, centered, isolated on a plain neutral flat light-grey background, even soft diffuse lighting, no cast shadows, no ground, clean silhouette, The King in Yellow, towering mythic apparition 4 metres tall, a regal figure draped in vast tattered robes of faded saffron yellow cloth that flap like banners, long frayed ragged hems, a pallid blank mask of pale porcelain-white face with no features except two thin shallow eyeslits, hooded crown of thorny gold wire, long thin gloved hands hanging, silhouette like a ruined banner on a pole, solemn and theatrical, unsettling stillness, not gore, stylized realism, painterly hand-painted PBR look, sun-bleached palette of straw gold, chalk white and cool shadow tones only in the ambient light, slightly wrong uncanny over-bright mood, strong readable silhouette, mythic scale, high detail, 3D-asset concept art",
+      "negative_prompt": "blurry, low quality, text, watermark, signature, logo, cropped, multiple objects, background scene, cast shadow, ground plane, dramatic lighting, photo realistic skin pores, gore, blood, wounds, extra limbs, deformed, modern clothing, neon colors, oversaturated, anime, cartoon outline",
+      "tri_budget": [
+        40000,
+        14000,
+        4000
+      ],
+      "texture_res": 2048,
+      "needs_rig": false,
+      "rig_type": "none",
+      "animations": [],
+      "real_world_height_m": 4.0,
+      "notes": "Hero. Almost never fights: stagecraft only (appears at edges of vision, performances, finale). Robe has long bone chains for flutter. Yellow is the ONE saturated colour allowed in the noon world (see ART_BIBLE). Mask node 'mask' is shared design with pallid_mask prop. [integration: static mesh; auto-rig finish failed on the tall/draped silhouette, procedural animation in engine]"
+    },
+    {
+      "id": "brass_revolver",
+      "category": "weapon",
+      "priority": 1,
+      "concept_prompt": "single object, full body, three-quarter view, centered, isolated on a plain neutral flat light-grey background, even soft diffuse lighting, no cast shadows, no ground, clean silhouette, 1890s brass-and-blued-steel revolver with engraved sun-ray patterns on the cylinder, walnut grip inlaid with a silver sun medallion, long barrel, six chambers, small glowing silver rounds visible, worn leather lanyard, side view, stylized realism, painterly hand-painted PBR look, sun-bleached palette of straw gold, chalk white and cool shadow tones only in the ambient light, slightly wrong uncanny over-bright mood, strong readable silhouette, mythic scale, high detail, 3D-asset concept art",
+      "negative_prompt": "blurry, low quality, text, watermark, signature, logo, cropped, multiple objects, background scene, cast shadow, ground plane, dramatic lighting, photo realistic skin pores, gore, blood, wounds, extra limbs, deformed, modern clothing, neon colors, oversaturated, anime, cartoon outline",
+      "tri_budget": [
+        12000,
+        5000,
+        1500
+      ],
+      "texture_res": 2048,
+      "needs_rig": false,
+      "rig_type": "none",
+      "animations": [
+        "fire",
+        "reload_open",
+        "reload_load",
+        "reload_close",
+        "inspect"
+      ],
+      "real_world_height_m": 0.28,
+      "notes": "First-person viewmodel + world drop. Origin at grip center. Nodes: 'cylinder' (rotates), 'hammer', 'muzzle'."
+    },
+    {
+      "id": "rune_carbine",
+      "category": "weapon",
+      "priority": 1,
+      "concept_prompt": "single object, full body, three-quarter view, centered, isolated on a plain neutral flat light-grey background, even soft diffuse lighting, no cast shadows, no ground, clean silhouette, lever-action carbine rifle with brass receiver, dark walnut stock, glowing cyan-teal rune inscriptions inlaid along the barrel and lever, engraved gold sun glyphs, leather sling, slim elegant long silhouette, runes dormant glow, stylized realism, painterly hand-painted PBR look, sun-bleached palette of straw gold, chalk white and cool shadow tones only in the ambient light, slightly wrong uncanny over-bright mood, strong readable silhouette, mythic scale, high detail, 3D-asset concept art",
+      "negative_prompt": "blurry, low quality, text, watermark, signature, logo, cropped, multiple objects, background scene, cast shadow, ground plane, dramatic lighting, photo realistic skin pores, gore, blood, wounds, extra limbs, deformed, modern clothing, neon colors, oversaturated, anime, cartoon outline",
+      "tri_budget": [
+        18000,
+        7000,
+        2000
+      ],
+      "texture_res": 2048,
+      "needs_rig": false,
+      "rig_type": "none",
+      "animations": [
+        "fire",
+        "lever_cycle",
+        "reload_round",
+        "charge_loop",
+        "inspect"
+      ],
+      "real_world_height_m": 1.05,
+      "notes": "Rune emissive map is a separate channel (R=idle glow, G=charged glow). Nodes: 'lever', 'muzzle', 'rune_group'."
+    },
+    {
+      "id": "umbral_lantern",
+      "category": "weapon",
+      "priority": 2,
+      "concept_prompt": "single object, full body, three-quarter view, centered, isolated on a plain neutral flat light-grey background, even soft diffuse lighting, no cast shadows, no ground, clean silhouette, brass hand lantern with a deep smoked-black glass cylinder and a dark violet-blue flame inside that seems to drink light, ornate tarnished brass cage with crescent moon cutouts, ring handle, hanging chain, stylized realism, painterly hand-painted PBR look, sun-bleached palette of straw gold, chalk white and cool shadow tones only in the ambient light, slightly wrong uncanny over-bright mood, strong readable silhouette, mythic scale, high detail, 3D-asset concept art",
+      "negative_prompt": "blurry, low quality, text, watermark, signature, logo, cropped, multiple objects, background scene, cast shadow, ground plane, dramatic lighting, photo realistic skin pores, gore, blood, wounds, extra limbs, deformed, modern clothing, neon colors, oversaturated, anime, cartoon outline",
+      "tri_budget": [
+        8000,
+        3000,
+        1000
+      ],
+      "texture_res": 1024,
+      "needs_rig": false,
+      "rig_type": "none",
+      "animations": [
+        "swing_idle",
+        "raise"
+      ],
+      "real_world_height_m": 0.32,
+      "notes": "Emissive flame is dark-violet (not bright). Cone-of-shadow effect is a runtime shader, not part of the model."
+    },
+    {
+      "id": "shade_grenade",
+      "category": "weapon",
+      "priority": 3,
+      "concept_prompt": "single object, centered, isolated on a plain neutral flat light-grey background, even soft diffuse lighting, no cast shadows, no ground, clean silhouette, one small round brass sphere hand grenade, plain smooth spherical casing wrapped in black cloth strips, a small pull-ring fuse on top and a tiny crescent moon stamped on the casing, handheld size, an inanimate metal object only, stylized realism, painterly hand-painted PBR look, sun-bleached palette of straw gold and chalk white, natural brass and cloth colours, strong readable silhouette, high detail, 3D-asset concept art, no people, no figures, no human body, no faces, no mannequin",
+      "negative_prompt": "blurry, low quality, text, watermark, signature, logo, cropped, multiple objects, background scene, cast shadow, ground plane, dramatic lighting, photo realistic skin pores, gore, blood, wounds, extra limbs, deformed, modern clothing, neon colors, oversaturated, anime, cartoon outline, person, human, mannequin, figure, doll, nude, skin, body, face",
+      "tri_budget": [
+        3000,
+        1200,
+        400
+      ],
+      "texture_res": 512,
+      "needs_rig": false,
+      "rig_type": "none",
+      "animations": [],
+      "real_world_height_m": 0.09,
+      "notes": "Gameplay prop; runtime spawns dark bubble shader. REROLL: first mesh had a white humanoid figure fused into it (style suffix said human skin)."
+    },
+    {
+      "id": "sundial_monolith",
+      "category": "landmark",
+      "priority": 1,
+      "concept_prompt": "single object, full body, three-quarter view, centered, isolated on a plain neutral flat light-grey background, even soft diffuse lighting, no cast shadows, no ground, clean silhouette, colossal sundial monolith, a tall tapering standing stone obelisk 14 metres high of pale weathered limestone, carved with concentric rings of invented sun glyphs and hour marks, a huge bronze gnomon blade protruding from the top cap catching light, base ring of carved steps with inscribed circle, impossible megalith engineered by an ancient sun-worshipping culture, faint lichen, hairline cracks, mythic, stylized realism, painterly hand-painted PBR look, sun-bleached palette of straw gold, chalk white and cool shadow tones only in the ambient light, slightly wrong uncanny over-bright mood, strong readable silhouette, mythic scale, high detail, 3D-asset concept art",
+      "negative_prompt": "blurry, low quality, text, watermark, signature, logo, cropped, multiple objects, background scene, cast shadow, ground plane, dramatic lighting, photo realistic skin pores, gore, blood, wounds, extra limbs, deformed, modern clothing, neon colors, oversaturated, anime, cartoon outline",
+      "tri_budget": [
+        20000,
+        6000,
+        1500
+      ],
+      "texture_res": 2048,
+      "needs_rig": false,
+      "rig_type": "none",
+      "animations": [],
+      "real_world_height_m": 14.0,
+      "notes": "Shadow cast by gnomon is REAL (cast shadows required, no baked shadow). Glyph band at eye level must be UV-isolated (material slot 'glyphs') so ARG module can swap inscription textures per monolith. Gnomon node 'gnomon' must be a thin blade for readable shadow. Three instances + Yellow-Thread hidden fourth variant."
+    },
+    {
+      "id": "sundial_monolith_fallen",
+      "category": "landmark",
+      "priority": 2,
+      "concept_prompt": "single object, full body, three-quarter view, centered, isolated on a plain neutral flat light-grey background, even soft diffuse lighting, no cast shadows, no ground, clean silhouette, broken fallen sundial monolith, a huge toppled limestone obelisk split in three segments lying half-buried in earth, carved with sun glyph rings, bronze gnomon bent and green-patinated, rubble around base, ancient sun-worship ruin, stylized realism, painterly hand-painted PBR look, sun-bleached palette of straw gold, chalk white and cool shadow tones only in the ambient light, slightly wrong uncanny over-bright mood, strong readable silhouette, mythic scale, high detail, 3D-asset concept art",
+      "negative_prompt": "blurry, low quality, text, watermark, signature, logo, cropped, multiple objects, background scene, cast shadow, ground plane, dramatic lighting, photo realistic skin pores, gore, blood, wounds, extra limbs, deformed, modern clothing, neon colors, oversaturated, anime, cartoon outline",
+      "tri_budget": [
+        15000,
+        5000,
+        1500
+      ],
+      "texture_res": 2048,
+      "needs_rig": false,
+      "rig_type": "none",
+      "animations": [],
+      "real_world_height_m": 4.0,
+      "notes": "Decorative ruin dressing around the live monoliths. Shares glyph material slot."
+    },
+    {
+      "id": "yellow_sign_stone",
+      "category": "landmark",
+      "priority": 2,
+      "concept_prompt": "single object, full body, three-quarter view, centered, isolated on a plain neutral flat light-grey background, even soft diffuse lighting, no cast shadows, no ground, clean silhouette, waist-high standing stone slab of pale limestone with a deeply carved symbol made of two overlapping circles (twin suns) and five radiating rays plus one ray pointing inward, filled with faded saffron-yellow pigment, tiny glyph carvings around the border, eerie ritual marker, weathered, no text in real alphabets, stylized realism, painterly hand-painted PBR look, sun-bleached palette of straw gold, chalk white and cool shadow tones only in the ambient light, slightly wrong uncanny over-bright mood, strong readable silhouette, mythic scale, high detail, 3D-asset concept art",
+      "negative_prompt": "blurry, low quality, text, watermark, signature, logo, cropped, multiple objects, background scene, cast shadow, ground plane, dramatic lighting, photo realistic skin pores, gore, blood, wounds, extra limbs, deformed, modern clothing, neon colors, oversaturated, anime, cartoon outline",
+      "tri_budget": [
+        6000,
+        2500,
+        800
+      ],
+      "texture_res": 2048,
+      "needs_rig": false,
+      "rig_type": "none",
+      "animations": [],
+      "real_world_height_m": 1.3,
+      "notes": "Carries the ORIGINAL Yellow Sign (see ART_BIBLE 9.2 for exact geometry: derived from the glyph alphabet, never copy modern depictions). Carved sign is a separate material slot 'sign' (albedo yellow 'E8B923' emissive 0)."
+    },
+    {
+      "id": "chalk_giant_skull",
+      "category": "landmark",
+      "priority": 2,
+      "concept_prompt": "single object, full body, three-quarter view, centered, isolated on a plain neutral flat light-grey background, even soft diffuse lighting, no cast shadows, no ground, clean silhouette, colossal fossilized skull of an ancient giant, 30 metres long, half-buried in a white chalk hillside, huge hollow eye socket forming a cave, massive brow ridge, cracked bleached bone fused with chalk, grass on top, scale like a hill, mythic dead titan turned to landscape, stylized realism, painterly hand-painted PBR look, sun-bleached palette of straw gold, chalk white and cool shadow tones only in the ambient light, slightly wrong uncanny over-bright mood, strong readable silhouette, mythic scale, high detail, 3D-asset concept art",
+      "negative_prompt": "blurry, low quality, text, watermark, signature, logo, cropped, multiple objects, background scene, cast shadow, ground plane, dramatic lighting, photo realistic skin pores, gore, blood, wounds, extra limbs, deformed, modern clothing, neon colors, oversaturated, anime, cartoon outline",
+      "tri_budget": [
+        40000,
+        12000,
+        3000
+      ],
+      "texture_res": 2048,
+      "needs_rig": false,
+      "rig_type": "none",
+      "animations": [],
+      "real_world_height_m": 14.0,
+      "notes": "Landmark for Chalk Giants' Ridge. Eye-socket cave is enterable (shade refuge); keep interior watertight with a closed back wall."
+    },
+    {
+      "id": "giant_ribcage_arches",
+      "category": "landmark",
+      "priority": 2,
+      "concept_prompt": "single object, full body, three-quarter view, centered, isolated on a plain neutral flat light-grey background, even soft diffuse lighting, no cast shadows, no ground, clean silhouette, enormous curved bleached ribs of a colossal buried creature rising from white chalk ground forming a row of cathedral-like arches 20 metres tall, cracked bone surface with ancient carvings, fused with chalk, mythic scale, stylized realism, painterly hand-painted PBR look, sun-bleached palette of straw gold, chalk white and cool shadow tones only in the ambient light, slightly wrong uncanny over-bright mood, strong readable silhouette, mythic scale, high detail, 3D-asset concept art",
+      "negative_prompt": "blurry, low quality, text, watermark, signature, logo, cropped, multiple objects, background scene, cast shadow, ground plane, dramatic lighting, photo realistic skin pores, gore, blood, wounds, extra limbs, deformed, modern clothing, neon colors, oversaturated, anime, cartoon outline",
+      "tri_budget": [
+        30000,
+        9000,
+        2500
+      ],
+      "texture_res": 2048,
+      "needs_rig": false,
+      "rig_type": "none",
+      "animations": [],
+      "real_world_height_m": 20.0,
+      "notes": "Modular: 5 rib arches in one mesh with shared material; ribs are walk-through, rib bases collide."
+    },
+    {
+      "id": "expedition_tent",
+      "category": "prop",
+      "priority": 2,
+      "concept_prompt": "single object, full body, three-quarter view, centered, isolated on a plain neutral flat light-grey background, even soft diffuse lighting, no cast shadows, no ground, clean silhouette, abandoned 1890s canvas expedition tent half collapsed, stained faded cream canvas, wooden poles, rope guys, leather straps, a lantern and an open folded map table beside it, looks recently disturbed, small scale prop, stylized realism, painterly hand-painted PBR look, sun-bleached palette of straw gold, chalk white and cool shadow tones only in the ambient light, slightly wrong uncanny over-bright mood, strong readable silhouette, mythic scale, high detail, 3D-asset concept art",
+      "negative_prompt": "blurry, low quality, text, watermark, signature, logo, cropped, multiple objects, background scene, cast shadow, ground plane, dramatic lighting, photo realistic skin pores, gore, blood, wounds, extra limbs, deformed, modern clothing, neon colors, oversaturated, anime, cartoon outline",
+      "tri_budget": [
+        10000,
+        4000,
+        1200
+      ],
+      "texture_res": 2048,
+      "needs_rig": false,
+      "rig_type": "none",
+      "animations": [],
+      "real_world_height_m": 2.4,
+      "notes": "ARG camp piece: 'freshly abandoned' variants via runtime decals. Tent flap is a separate node 'flap'."
+    },
+    {
+      "id": "survey_tripod_theodolite",
+      "category": "prop",
+      "priority": 3,
+      "concept_prompt": "single object, full body, three-quarter view, centered, isolated on a plain neutral flat light-grey background, even soft diffuse lighting, no cast shadows, no ground, clean silhouette, brass surveyor's theodolite on a wooden tripod, polished brass telescope and graduated circles, spirit level, slightly sun-bleached, field instrument, stylized realism, painterly hand-painted PBR look, sun-bleached palette of straw gold, chalk white and cool shadow tones only in the ambient light, slightly wrong uncanny over-bright mood, strong readable silhouette, mythic scale, high detail, 3D-asset concept art",
+      "negative_prompt": "blurry, low quality, text, watermark, signature, logo, cropped, multiple objects, background scene, cast shadow, ground plane, dramatic lighting, photo realistic skin pores, gore, blood, wounds, extra limbs, deformed, modern clothing, neon colors, oversaturated, anime, cartoon outline",
+      "tri_budget": [
+        8000,
+        3000,
+        1000
+      ],
+      "texture_res": 1024,
+      "needs_rig": false,
+      "rig_type": "none",
+      "animations": [],
+      "real_world_height_m": 1.5,
+      "notes": "Camp dressing; also used as the Surveyor's back-mounted model reference."
+    },
+    {
+      "id": "field_camera",
+      "category": "prop",
+      "priority": 2,
+      "concept_prompt": "single object, full body, three-quarter view, centered, isolated on a plain neutral flat light-grey background, even soft diffuse lighting, no cast shadows, no ground, clean silhouette, bellows plate camera from the 1890s in a wooden body with brass fittings and dark leather bellows, brass lens with a smoked-glass cap, wooden tripod mount, viewfinder hood, stylized realism, painterly hand-painted PBR look, sun-bleached palette of straw gold, chalk white and cool shadow tones only in the ambient light, slightly wrong uncanny over-bright mood, strong readable silhouette, mythic scale, high detail, 3D-asset concept art",
+      "negative_prompt": "blurry, low quality, text, watermark, signature, logo, cropped, multiple objects, background scene, cast shadow, ground plane, dramatic lighting, photo realistic skin pores, gore, blood, wounds, extra limbs, deformed, modern clothing, neon colors, oversaturated, anime, cartoon outline",
+      "tri_budget": [
+        9000,
+        3500,
+        1200
+      ],
+      "texture_res": 1024,
+      "needs_rig": false,
+      "rig_type": "none",
+      "animations": [],
+      "real_world_height_m": 0.3,
+      "notes": "First-person gear viewmodel. Nodes 'lens', 'hood'."
+    },
+    {
+      "id": "play_script_book",
+      "category": "prop",
+      "priority": 2,
+      "concept_prompt": "single object, full body, three-quarter view, centered, isolated on a plain neutral flat light-grey background, even soft diffuse lighting, no cast shadows, no ground, clean silhouette, small worn book bound in faded yellow cloth with a plain unmarked cover, spine cracked, a few loose yellowed pages with handwritten stage directions fanned out beside it, antique, eerie, stylized realism, painterly hand-painted PBR look, sun-bleached palette of straw gold, chalk white and cool shadow tones only in the ambient light, slightly wrong uncanny over-bright mood, strong readable silhouette, mythic scale, high detail, 3D-asset concept art",
+      "negative_prompt": "blurry, low quality, text, watermark, signature, logo, cropped, multiple objects, background scene, cast shadow, ground plane, dramatic lighting, photo realistic skin pores, gore, blood, wounds, extra limbs, deformed, modern clothing, neon colors, oversaturated, anime, cartoon outline",
+      "tri_budget": [
+        4000,
+        1600,
+        500
+      ],
+      "texture_res": 1024,
+      "needs_rig": false,
+      "rig_type": "none",
+      "animations": [],
+      "real_world_height_m": 0.22,
+      "notes": "Includes loose-page variant node 'page_a','page_b','page_c' (separate meshes, flat quads with 2mm thickness) for 'pages of the play' collectibles. Page texture slot 'page' swapped at runtime per script page."
+    },
+    {
+      "id": "stone_cairn_marker",
+      "category": "prop",
+      "priority": 3,
+      "concept_prompt": "single object, full body, three-quarter view, centered, isolated on a plain neutral flat light-grey background, even soft diffuse lighting, no cast shadows, no ground, clean silhouette, hand-stacked cairn of pale flat stones topped by a small bleached horse skull, tied with faded red cloth strip, trail marker, stylized realism, painterly hand-painted PBR look, sun-bleached palette of straw gold, chalk white and cool shadow tones only in the ambient light, slightly wrong uncanny over-bright mood, strong readable silhouette, mythic scale, high detail, 3D-asset concept art",
+      "negative_prompt": "blurry, low quality, text, watermark, signature, logo, cropped, multiple objects, background scene, cast shadow, ground plane, dramatic lighting, photo realistic skin pores, gore, blood, wounds, extra limbs, deformed, modern clothing, neon colors, oversaturated, anime, cartoon outline",
+      "tri_budget": [
+        4000,
+        1500,
+        500
+      ],
+      "texture_res": 512,
+      "needs_rig": false,
+      "rig_type": "none",
+      "animations": [],
+      "real_world_height_m": 1.1,
+      "notes": "Used to mark hidden dig sites and Other Surveyor markers."
+    },
+    {
+      "id": "wheat_clump",
+      "category": "billboard",
+      "priority": 2,
+      "concept_prompt": "single plant clump, straight-on side view, centered, isolated on a plain neutral flat light-grey background, even soft diffuse lighting, no cast shadows, no ground, clean silhouette, a clump of tall golden wild wheat plants seen from the side: many thin slightly curved stalks fanning out from the base, heavy drooping seed heads with bristly awns, dry pale gold colour with green-bronze at the base, plant only, stalks cut flat at the bottom edge, stylized realism, painterly hand-painted PBR look, sun-bleached palette of straw gold, chalk white and cool shadow tones only in the ambient light, natural bark and plant colours, slightly wrong uncanny over-bright mood, strong readable silhouette, mythic scale, high detail, 3D-asset concept art, no people, no figures, no human body, no faces, no animals, no limbs",
+      "negative_prompt": "blurry, low quality, text, watermark, signature, logo, cropped, multiple objects, background scene, cast shadow, ground plane, dramatic lighting, photo realistic skin pores, gore, blood, wounds, extra limbs, deformed, modern clothing, neon colors, oversaturated, anime, cartoon outline, person, human, nude, skin, body, face, figure",
+      "tri_budget": [],
+      "texture_res": 1024,
+      "needs_rig": false,
+      "rig_type": "none",
+      "animations": [
+        "sway_loop_vertexshader"
+      ],
+      "real_world_height_m": 1.3,
+      "notes": "BILLBOARD: 2x2 RGBA card atlas (modal card_post): public/assets/wheat_clump/wheat_clump_atlas_2048.png (+1024), cells in meta.json. Use as alpha-tested cross-quads + vertex-shader sway. Old crumpled 3D GLB superseded."
+    },
+    {
+      "id": "birch_tree_eyed",
+      "category": "vegetation",
+      "priority": 2,
+      "concept_prompt": "single object, full body, three-quarter view, centered, isolated on a plain neutral flat light-grey background, even soft diffuse lighting, no cast shadows, no ground, clean silhouette, tall pale white birch tree with peeling papery bark, black eye-shaped knots watching from the trunk, a few thin drooping branches with sparse yellow-green leaves, slightly twisted uncanny trunk, forest tree, 12 metres tall, stylized realism, painterly hand-painted PBR look, sun-bleached palette of straw gold, chalk white and cool shadow tones only in the ambient light, slightly wrong uncanny over-bright mood, strong readable silhouette, mythic scale, high detail, 3D-asset concept art",
+      "negative_prompt": "blurry, low quality, text, watermark, signature, logo, cropped, multiple objects, background scene, cast shadow, ground plane, dramatic lighting, photo realistic skin pores, gore, blood, wounds, extra limbs, deformed, modern clothing, neon colors, oversaturated, anime, cartoon outline",
+      "tri_budget": [
+        9000,
+        3000,
+        800
+      ],
+      "texture_res": 2048,
+      "needs_rig": false,
+      "rig_type": "none",
+      "animations": [
+        "sway_loop_vertexshader"
+      ],
+      "real_world_height_m": 12.0,
+      "notes": "Eye knots on trunk as separate emissive-free decal texture (slot 'eyes'); count of eyes variable per instance via vertex colour. Needs billboard impostor bake (8 views) at distance > 150 m (pipeline task)."
+    },
+    {
+      "id": "fallen_birch_log",
+      "category": "vegetation",
+      "priority": 3,
+      "concept_prompt": "single object, side view, centered, isolated on a plain neutral flat light-grey background, even soft diffuse lighting, no cast shadows, no ground, clean silhouette, a single fallen white birch tree trunk section lying horizontally on its side, plain log object, papery white peeling bark with dark horizontal lenticel marks, two broken jagged ends showing pale splintered wood, a few small bracket mushrooms and green moss patches on the bark, about 0.5 metres thick, stylized realism, painterly hand-painted PBR look, sun-bleached palette of straw gold, chalk white and cool shadow tones only in the ambient light, natural bark and plant colours, slightly wrong uncanny over-bright mood, strong readable silhouette, mythic scale, high detail, 3D-asset concept art, no people, no figures, no human body, no faces, no animals, no limbs",
+      "negative_prompt": "blurry, low quality, text, watermark, signature, logo, cropped, multiple objects, background scene, cast shadow, ground plane, dramatic lighting, photo realistic skin pores, gore, blood, wounds, extra limbs, deformed, modern clothing, neon colors, oversaturated, anime, cartoon outline, person, human, man, woman, nude, naked, skin, body, torso, face, hands, legs, figure",
+      "tri_budget": [
+        3000,
+        1000,
+        300
+      ],
+      "texture_res": 1024,
+      "needs_rig": false,
+      "rig_type": "none",
+      "animations": [],
+      "real_world_height_m": 0.5,
+      "notes": "Filler prop. REROLL: prompt forbids people/figures (first version fused a naked human into the log); style suffix no longer says human skin."
+    },
+    {
+      "id": "steppe_wildflowers",
+      "category": "billboard",
+      "priority": 3,
+      "concept_prompt": "single plant clump, straight-on side view, centered, isolated on a plain neutral flat light-grey background, even soft diffuse lighting, no cast shadows, no ground, clean silhouette, a small clump of wild steppe flowers growing from the ground: many thin straight green stems with small pale yellow and white daisy-like flowers, mixed with dry golden grass blades, delicate, bleached colours, plant only, stems cut flat at the bottom edge, stylized realism, painterly hand-painted PBR look, sun-bleached palette of straw gold, chalk white and cool shadow tones only in the ambient light, natural bark and plant colours, slightly wrong uncanny over-bright mood, strong readable silhouette, mythic scale, high detail, 3D-asset concept art, no people, no figures, no human body, no faces, no animals, no limbs",
+      "negative_prompt": "blurry, low quality, text, watermark, signature, logo, cropped, multiple objects, background scene, cast shadow, ground plane, dramatic lighting, photo realistic skin pores, gore, blood, wounds, extra limbs, deformed, modern clothing, neon colors, oversaturated, anime, cartoon outline, person, human, nude, skin, body, face, figure",
+      "tri_budget": [],
+      "texture_res": 1024,
+      "needs_rig": false,
+      "rig_type": "none",
+      "animations": [
+        "sway_loop_vertexshader"
+      ],
+      "real_world_height_m": 0.5,
+      "notes": "BILLBOARD: 2x2 RGBA card atlas (modal card_post): public/assets/steppe_wildflowers/steppe_wildflowers_atlas_2048.png (+1024), cells in meta.json. Use as alpha-tested cross-quads/instances. Old 3D GLB was a human-shaped failure; superseded."
+    },
+    {
+      "id": "chalk_cliff_slab",
+      "category": "rock",
+      "priority": 2,
+      "concept_prompt": "single object, full body, three-quarter view, centered, isolated on a plain neutral flat light-grey background, even soft diffuse lighting, no cast shadows, no ground, clean silhouette, huge white chalk cliff slab with horizontal flint bands and vertical weathering grooves, sharp edge, tapering top, 8 metres high, sun-bleached, rock formation, stylized realism, painterly hand-painted PBR look, sun-bleached palette of straw gold, chalk white and cool shadow tones only in the ambient light, slightly wrong uncanny over-bright mood, strong readable silhouette, mythic scale, high detail, 3D-asset concept art",
+      "negative_prompt": "blurry, low quality, text, watermark, signature, logo, cropped, multiple objects, background scene, cast shadow, ground plane, dramatic lighting, photo realistic skin pores, gore, blood, wounds, extra limbs, deformed, modern clothing, neon colors, oversaturated, anime, cartoon outline",
+      "tri_budget": [
+        12000,
+        4000,
+        1000
+      ],
+      "texture_res": 2048,
+      "needs_rig": false,
+      "rig_type": "none",
+      "animations": [],
+      "real_world_height_m": 8.0,
+      "notes": "Modular cliff piece, tileable sideways in 3 variants. Flint bands darker (albedo 0.25) for contrast."
+    },
+    {
+      "id": "chalk_boulder",
+      "category": "rock",
+      "priority": 3,
+      "concept_prompt": "single object, full body, three-quarter view, centered, isolated on a plain neutral flat light-grey background, even soft diffuse lighting, no cast shadows, no ground, clean silhouette, one chunky angular broken chalk rock outcrop, a single faceted limestone boulder with flat fractured planes, sharp chipped edges, horizontal bedding layers and thin dark cracks, a few small dark flint nodules embedded in the surface, matte chalk white and pale cream surface, rough granular texture, geological, natural rock formation, no faces, no patterns, no symbols, no carvings, stylized realism, painterly hand-painted PBR look, sun-bleached palette of straw gold and chalk white, high detail, 3D-asset concept art",
+      "negative_prompt": "blurry, low quality, text, watermark, signature, logo, cropped, multiple objects, background scene, cast shadow, ground plane, dramatic lighting, photo realistic skin pores, gore, blood, wounds, extra limbs, deformed, modern clothing, neon colors, oversaturated, anime, cartoon outline, face, eyes, mouth, skull, statue, carving, symbols, rounded blob, smooth, melted, lumpy, soft, pebbles cluster, multiple boulders, bubbles",
+      "tri_budget": [
+        5000,
+        1800,
+        500
+      ],
+      "texture_res": 1024,
+      "needs_rig": false,
+      "rig_type": "none",
+      "animations": [],
+      "real_world_height_m": 1.5,
+      "notes": "Scatter rock; angular fractured chalk outcrop (re-rolled prompt v2)."
+    },
+    {
+      "id": "tex_steppe_ground",
+      "category": "texture",
+      "priority": 2,
+      "concept_prompt": "seamless tileable top-down material photograph, flat even overhead lighting, no perspective, no horizon, no shadows, no objects, uniform detail across the frame, dry golden steppe soil with dead grass thatch, cracked earth, tiny pebbles, straw and sand tones, stylized realism, painterly hand-painted PBR look, sun-bleached palette of straw gold, chalk white and cool shadow tones only in the ambient light, slightly wrong uncanny over-bright mood, strong readable silhouette, mythic scale, high detail, 3D-asset concept art",
+      "negative_prompt": "blurry, low quality, text, watermark, signature, logo, background scene, cast shadow, ground plane, dramatic lighting, photo realistic skin pores, gore, blood, wounds, extra limbs, deformed, modern clothing, neon colors, oversaturated, anime, cartoon outline, vignette, border, visible seams, perspective, horizon, objects",
+      "tri_budget": [],
+      "texture_res": 2048,
+      "needs_rig": false,
+      "rig_type": "none",
+      "animations": [],
+      "real_world_height_m": 0,
+      "notes": "Albedo + runtime-derived normal/roughness. Seamless 4m tile. Output 2048 albedo, generate normal+ORM via pipeline."
+    },
+    {
+      "id": "tex_chalk",
+      "category": "texture",
+      "priority": 2,
+      "concept_prompt": "seamless tileable top-down material photograph, flat even overhead lighting, no perspective, no horizon, no shadows, no objects, uniform detail across the frame, white chalk rock surface with fine cracks and flint inclusions, bleached cream-white, stylized realism, painterly hand-painted PBR look, sun-bleached palette of straw gold, chalk white and cool shadow tones only in the ambient light, slightly wrong uncanny over-bright mood, strong readable silhouette, mythic scale, high detail, 3D-asset concept art",
+      "negative_prompt": "blurry, low quality, text, watermark, signature, logo, background scene, cast shadow, ground plane, dramatic lighting, photo realistic skin pores, gore, blood, wounds, extra limbs, deformed, modern clothing, neon colors, oversaturated, anime, cartoon outline, vignette, border, visible seams, perspective, horizon, objects",
+      "tri_budget": [],
+      "texture_res": 2048,
+      "needs_rig": false,
+      "rig_type": "none",
+      "animations": [],
+      "real_world_height_m": 0,
+      "notes": "Seamless 4m tile; cap albedo at 0.88."
+    },
+    {
+      "id": "tex_birch_bark",
+      "category": "texture",
+      "priority": 2,
+      "concept_prompt": "seamless tileable top-down material photograph, flat even overhead lighting, no perspective, no horizon, no shadows, no objects, uniform detail across the frame, white birch bark with peeling papery layers and black horizontal lenticels, vertical strip tile, stylized realism, painterly hand-painted PBR look, sun-bleached palette of straw gold, chalk white and cool shadow tones only in the ambient light, slightly wrong uncanny over-bright mood, strong readable silhouette, mythic scale, high detail, 3D-asset concept art",
+      "negative_prompt": "blurry, low quality, text, watermark, signature, logo, background scene, cast shadow, ground plane, dramatic lighting, photo realistic skin pores, gore, blood, wounds, extra limbs, deformed, modern clothing, neon colors, oversaturated, anime, cartoon outline, vignette, border, visible seams, perspective, horizon, objects",
+      "tri_budget": [],
+      "texture_res": 1024,
+      "needs_rig": false,
+      "rig_type": "none",
+      "animations": [],
+      "real_world_height_m": 0,
+      "notes": "Seamless along U and V; trunk wrap."
+    },
+    {
+      "id": "tex_forest_floor",
+      "category": "texture",
+      "priority": 3,
+      "concept_prompt": "seamless tileable top-down material photograph, flat even overhead lighting, no perspective, no horizon, no shadows, no objects, uniform detail across the frame, forest floor of pale dry leaves, thin moss, twigs and white birch bark flakes, muted yellow-green, stylized realism, painterly hand-painted PBR look, sun-bleached palette of straw gold, chalk white and cool shadow tones only in the ambient light, slightly wrong uncanny over-bright mood, strong readable silhouette, mythic scale, high detail, 3D-asset concept art",
+      "negative_prompt": "blurry, low quality, text, watermark, signature, logo, background scene, cast shadow, ground plane, dramatic lighting, photo realistic skin pores, gore, blood, wounds, extra limbs, deformed, modern clothing, neon colors, oversaturated, anime, cartoon outline, vignette, border, visible seams, perspective, horizon, objects",
+      "tri_budget": [],
+      "texture_res": 1024,
+      "needs_rig": false,
+      "rig_type": "none",
+      "animations": [],
+      "real_world_height_m": 0,
+      "notes": "Seamless 3m tile."
+    },
+    {
+      "id": "tex_carved_stone_glyphs",
+      "category": "texture",
+      "priority": 1,
+      "concept_prompt": "seamless tileable top-down material photograph, flat even overhead lighting, no perspective, no horizon, no shadows, no objects, uniform detail across the frame, weathered pale limestone surface with a repeating horizontal band of carved abstract sun glyphs consisting of a ring with short rays and dots, deep chisel relief, faint rust-yellow pigment in grooves, no readable language, stylized realism, painterly hand-painted PBR look, sun-bleached palette of straw gold, chalk white and cool shadow tones only in the ambient light, slightly wrong uncanny over-bright mood, strong readable silhouette, mythic scale, high detail, 3D-asset concept art",
+      "negative_prompt": "blurry, low quality, text, watermark, signature, logo, background scene, cast shadow, ground plane, dramatic lighting, photo realistic skin pores, gore, blood, wounds, extra limbs, deformed, modern clothing, neon colors, oversaturated, anime, cartoon outline, vignette, border, visible seams, perspective, horizon, objects",
+      "tri_budget": [],
+      "texture_res": 2048,
+      "needs_rig": false,
+      "rig_type": "none",
+      "animations": [],
+      "real_world_height_m": 0,
+      "notes": "Albedo only; ARG module overlays real glyph alphabet at runtime, so this is decoration + stone base. Not seamless in V (band), seamless in U."
+    },
+    {
+      "id": "decal_sun_giant_hillfigure",
+      "category": "texture",
+      "priority": 2,
+      "concept_prompt": "one single giant ancient chalk hill figure seen from directly above, aerial top-down view, a single huge standing human figure with a radiant sun-disc head and spread arms and legs, drawn as bold continuous white chalk outlines cut into dark green-brown grass turf, the figure is centered and fills most of the frame, one large round eye-shaped circle with a dark pupil at the centre of the chest, plain dark grass background around it, nothing else, a single figure only, simple bold graphic line art, not repeating, not tiled, no pattern, no border, no text, flat even overhead lighting, no perspective, no horizon",
+      "negative_prompt": "tiling, repeating pattern, tileable, seamless, multiple figures, grid, wallpaper, texture swatch, border, vignette, text, watermark, perspective, horizon, photo of ground, objects, blurry, low quality",
+      "tri_budget": [],
+      "texture_res": 2048,
+      "needs_rig": false,
+      "rig_type": "none",
+      "animations": [],
+      "real_world_height_m": 0,
+      "notes": "NOT tileable. ONE giant chalk figure, single decal 160m x 160m projected on Ridge slope; plain (untiled) path in modal; pupil marks the ARG gate site."
+    },
+    {
+      "id": "sky_cirrus_atlas",
+      "category": "sky",
+      "priority": 2,
+      "concept_prompt": "wispy high-altitude cirrus clouds streaking across clear blue sky, seen from below, delicate feather shapes, sun-bleached white, 4x4 atlas of distinct cirrus patches on a flat sky-blue background, no sun, no horizon, stylized realism, painterly hand-painted PBR look, sun-bleached palette of straw gold, chalk white and cool shadow tones only in the ambient light, slightly wrong uncanny over-bright mood, strong readable silhouette, mythic scale, high detail, 3D-asset concept art, stylized realism, painterly hand-painted PBR look, sun-bleached palette of straw gold, chalk white and cool shadow tones only in the ambient light, slightly wrong uncanny over-bright mood, strong readable silhouette, mythic scale, high detail, 3D-asset concept art",
+      "negative_prompt": "blurry, low quality, text, watermark, signature, logo, cropped, multiple objects, background scene, cast shadow, ground plane, dramatic lighting, photo realistic skin pores, gore, blood, wounds, extra limbs, deformed, modern clothing, neon colors, oversaturated, anime, cartoon outline",
+      "tri_budget": [],
+      "texture_res": 2048,
+      "needs_rig": false,
+      "rig_type": "none",
+      "animations": [],
+      "real_world_height_m": 0,
+      "notes": "Atlas feeds the high cirrus layer. Pipeline derives alpha by luminance-keying against flat blue. Also used for halo/sun-dog ice-crystal layer."
+    },
+    {
+      "id": "sky_cumulus_sprites",
+      "category": "sky",
+      "priority": 2,
+      "concept_prompt": "4x4 atlas of distinct towering sculpted cumulus cloud heads with billowing bright white tops and soft grey-teal undersides, godlike monumental forms, isolated on a flat sky-blue background, even lighting, stylized realism, painterly hand-painted PBR look, sun-bleached palette of straw gold, chalk white and cool shadow tones only in the ambient light, slightly wrong uncanny over-bright mood, strong readable silhouette, mythic scale, high detail, 3D-asset concept art, stylized realism, painterly hand-painted PBR look, sun-bleached palette of straw gold, chalk white and cool shadow tones only in the ambient light, slightly wrong uncanny over-bright mood, strong readable silhouette, mythic scale, high detail, 3D-asset concept art",
+      "negative_prompt": "blurry, low quality, text, watermark, signature, logo, cropped, multiple objects, background scene, cast shadow, ground plane, dramatic lighting, photo realistic skin pores, gore, blood, wounds, extra limbs, deformed, modern clothing, neon colors, oversaturated, anime, cartoon outline",
+      "tri_budget": [],
+      "texture_res": 2048,
+      "needs_rig": false,
+      "rig_type": "none",
+      "animations": [],
+      "real_world_height_m": 0,
+      "notes": "FALLBACK/impostor only (low quality tier and distant horizon clouds). Primary clouds are procedural raymarched (ART_BIBLE s6)."
+    },
+    {
+      "id": "noonwife_rig",
+      "category": "monster",
+      "priority": 1,
+      "concept_prompt": "single object, full body, straight-on front view, centered, isolated on a plain neutral flat light-grey background, even soft diffuse lighting, no cast shadows, no ground, clean silhouette, standing in a neutral A-pose facing the camera, symmetrical, both arms held straight out away from the body at about 45 degrees, hands open with fingers spread and completely empty, legs slightly apart with both feet visible, nothing held in the hands, no weapon, no staff, no props, full body from head to toe, The Noonwife, impossibly tall gaunt woman figure in a long layered white linen dress and veil bleached by sun, ankle-length flared hem with her bare feet visible, 3.2 metres tall, elongated slender arms clearly separated from the torso, face hidden behind a pale veil with a faint warm glow beneath, wheat stalks woven through her hair and along her hem, serene and terrifying, folklore midday spirit, stylized realism, painterly hand-painted PBR look, sun-bleached palette of straw gold, chalk white and cool shadow tones only in the ambient light, slightly wrong uncanny over-bright mood, strong readable silhouette, mythic scale, high detail, 3D-asset concept art",
+      "negative_prompt": "blurry, low quality, text, watermark, signature, logo, cropped, multiple objects, background scene, cast shadow, ground plane, dramatic lighting, photo realistic skin pores, gore, blood, wounds, extra limbs, deformed, modern clothing, neon colors, oversaturated, anime, cartoon outline, holding an object, weapon in hand, sickle, scythe, staff, praying hands, hands clasped, arms at sides, fused arms, arms merged into body, cropped, extra limbs",
+      "tri_budget": [
+        35000,
+        12000,
+        3500
+      ],
+      "texture_res": 2048,
+      "needs_rig": false,
+      "rig_type": "none",
+      "animations": [],
+      "real_world_height_m": 3.2,
+      "notes": "RIG-READY variant of noonwife: neutral A-pose, empty hands, no scythe (see noonwife_scythe). Keep noonwife as the static statue/set piece. Rigging done by another agent (needs_rig false here on purpose)."
+    },
+    {
+      "id": "hollow_saint_rig",
+      "category": "monster",
+      "priority": 1,
+      "concept_prompt": "single object, full body, straight-on front view, centered, isolated on a plain neutral flat light-grey background, even soft diffuse lighting, no cast shadows, no ground, clean silhouette, standing in a neutral A-pose facing the camera, symmetrical, both arms held straight out away from the body at about 45 degrees, hands open with fingers spread and completely empty, legs slightly apart with both feet visible, nothing held in the hands, no weapon, no staff, no props, full body from head to toe, Hollow Saint, weathered pale limestone statue-creature of a robed saint with a sorrowful serene face, 2.6 metres tall, hollow dark eye sockets, cracks glowing faint warm light from inside, moss-free sun-bleached stone, carved drapery folds, long robe with sleeves that leave the arms and open hands clearly separated from the torso, ankle-length robe with both feet visible, no halo, stylized realism, painterly hand-painted PBR look, sun-bleached palette of straw gold, chalk white and cool shadow tones only in the ambient light, slightly wrong uncanny over-bright mood, strong readable silhouette, mythic scale, high detail, 3D-asset concept art",
+      "negative_prompt": "blurry, low quality, text, watermark, signature, logo, cropped, multiple objects, background scene, cast shadow, ground plane, dramatic lighting, photo realistic skin pores, gore, blood, wounds, extra limbs, deformed, modern clothing, neon colors, oversaturated, anime, cartoon outline, holding an object, weapon in hand, sickle, scythe, staff, praying hands, hands clasped, arms at sides, fused arms, arms merged into body, cropped, extra limbs",
+      "tri_budget": [
+        30000,
+        10000,
+        3000
+      ],
+      "texture_res": 2048,
+      "needs_rig": false,
+      "rig_type": "none",
+      "animations": [],
+      "real_world_height_m": 2.6,
+      "notes": "RIG-READY variant of hollow_saint: neutral A-pose, open empty hands (the original has hands clasped in prayer), no halo. Keep hollow_saint as the static statue."
+    },
+    {
+      "id": "king_in_yellow_rig",
+      "category": "monster",
+      "priority": 1,
+      "concept_prompt": "single object, full body, straight-on front view, centered, isolated on a plain neutral flat light-grey background, even soft diffuse lighting, no cast shadows, no ground, clean silhouette, standing in a neutral A-pose facing the camera, symmetrical, both arms held straight out away from the body at about 45 degrees, hands open with fingers spread and completely empty, legs slightly apart with both feet visible, nothing held in the hands, no weapon, no staff, no props, full body from head to toe, The King in Yellow, towering mythic apparition 4 metres tall, a regal figure in vast tattered robes of faded saffron yellow cloth with wide sleeves, ragged frayed hems ending at the ankles with both feet visible, a pallid blank mask of pale porcelain-white face with no features except two thin shallow eyeslits, hooded crown of thorny gold wire, long thin gloved open hands, solemn and theatrical, unsettling stillness, not gore, stylized realism, painterly hand-painted PBR look, sun-bleached palette of straw gold, chalk white and cool shadow tones only in the ambient light, slightly wrong uncanny over-bright mood, strong readable silhouette, mythic scale, high detail, 3D-asset concept art",
+      "negative_prompt": "blurry, low quality, text, watermark, signature, logo, cropped, multiple objects, background scene, cast shadow, ground plane, dramatic lighting, photo realistic skin pores, gore, blood, wounds, extra limbs, deformed, modern clothing, neon colors, oversaturated, anime, cartoon outline, holding an object, weapon in hand, sickle, scythe, staff, praying hands, hands clasped, arms at sides, fused arms, arms merged into body, cropped, extra limbs",
+      "tri_budget": [
+        40000,
+        14000,
+        4000
+      ],
+      "texture_res": 2048,
+      "needs_rig": false,
+      "rig_type": "none",
+      "animations": [],
+      "real_world_height_m": 4.0,
+      "notes": "RIG-READY variant of king_in_yellow: neutral A-pose, empty open hands, no staff (see king_in_yellow_staff). Keep king_in_yellow as the static piece."
+    },
+    {
+      "id": "noonwife_scythe",
+      "category": "weapon",
+      "priority": 1,
+      "concept_prompt": "single object, isolated on a plain neutral flat light-grey background, even soft diffuse lighting, no cast shadows, no ground, clean silhouette, standing perfectly upright and vertical, straight-on view, full length visible, an oversized curved scythe, long slender straight pale ash-wood snath with two small grips, a huge bone-white gently curved blade at the top with a sharp tapered point, dried wheat stalks tied at the handle joint, weathered and sun-bleached, the Noonwife's harvest tool, stylized realism, painterly hand-painted PBR look, sun-bleached palette of straw gold, chalk white and cool shadow tones only in the ambient light, slightly wrong uncanny over-bright mood, strong readable silhouette, mythic scale, high detail, 3D-asset concept art",
+      "negative_prompt": "blurry, low quality, text, watermark, signature, logo, cropped, multiple objects, background scene, cast shadow, ground plane, dramatic lighting, photo realistic skin pores, gore, blood, wounds, extra limbs, deformed, modern clothing, neon colors, oversaturated, anime, cartoon outline, hand, person, human, figure, holding hand",
+      "tri_budget": [
+        9000,
+        3500,
+        1000
+      ],
+      "texture_res": 1024,
+      "needs_rig": false,
+      "rig_type": "none",
+      "animations": [],
+      "real_world_height_m": 2.6,
+      "notes": "Separate prop for noonwife_rig: attach to the hand bone socket. Modelled upright, origin at the base of the snath."
+    },
+    {
+      "id": "king_in_yellow_staff",
+      "category": "prop",
+      "priority": 1,
+      "concept_prompt": "single object, isolated on a plain neutral flat light-grey background, even soft diffuse lighting, no cast shadows, no ground, clean silhouette, standing perfectly upright and vertical, straight-on view, full length visible, a tall ceremonial banner-staff: a slender dark weathered wooden pole with a thorny gold wire crown finial at the top, and a long narrow tattered banner of faded saffron yellow cloth hanging from a cross-bar below the finial, frayed ragged ends, ruined banner on a pole, no symbols, no text, no markings on the cloth, stylized realism, painterly hand-painted PBR look, sun-bleached palette of straw gold, chalk white and cool shadow tones only in the ambient light, slightly wrong uncanny over-bright mood, strong readable silhouette, mythic scale, high detail, 3D-asset concept art",
+      "negative_prompt": "blurry, low quality, text, watermark, signature, logo, cropped, multiple objects, background scene, cast shadow, ground plane, dramatic lighting, photo realistic skin pores, gore, blood, wounds, extra limbs, deformed, modern clothing, neon colors, oversaturated, anime, cartoon outline, hand, person, human, figure, holding hand",
+      "tri_budget": [
+        12000,
+        4500,
+        1300
+      ],
+      "texture_res": 1024,
+      "needs_rig": false,
+      "rig_type": "none",
+      "animations": [],
+      "real_world_height_m": 4.4,
+      "notes": "Separate prop for king_in_yellow_rig; no sign/glyph on the banner (never reproduce modern Yellow Sign depictions). Modelled upright, origin at pole base."
+    },
+    {
+      "id": "surveyor_hero_rig",
+      "category": "character",
+      "priority": 1,
+      "concept_prompt": "single object, full body, straight-on front view, centered, isolated on a plain neutral flat light-grey background, even soft diffuse lighting, no cast shadows, no ground, clean silhouette, standing in a wide symmetrical A-pose facing the camera, both arms held straight out away from the body at about 45 degrees with clear empty space between the arms and the coat, hands open with fingers spread and completely empty, legs apart with both boots visible, long coat hanging straight down in a simple smooth shape, nothing held in the hands, full body from head to boots, 1890s explorer 'The Surveyor', tall lean man in a weathered long ochre-grey dusty canvas duster coat with brass buttons reaching below the knees, bare head with short dark hair, dusty cream linen scarf wrapped snugly around the neck and lower face, brown leather gloves, tall boots with chalk dust, plain coat with nothing attached: no hat, no goggles, no satchel, no bag, no backpack, no straps, no belts across the chest, no map tube, no weapon, no props, stylized realism, painterly hand-painted PBR look, sun-bleached palette of straw gold, chalk white and cool shadow tones only in the ambient light, slightly wrong uncanny over-bright mood, strong readable silhouette, high detail, 3D-asset concept art",
+      "negative_prompt": "blurry, low quality, text, watermark, signature, logo, cropped, multiple objects, background scene, cast shadow, ground plane, dramatic lighting, photo realistic skin pores, gore, blood, wounds, extra limbs, deformed, modern clothing, neon colors, oversaturated, anime, cartoon outline, holding an object, weapon in hand, sickle, scythe, staff, praying hands, hands clasped, arms at sides, fused arms, arms merged into body, cropped, extra limbs, revolver, pistol, gun, rifle, hat, cap, goggles, satchel, bag, backpack, strap, bandolier, tube, cape, scarf ends hanging",
+      "tri_budget": [
+        30000,
+        12000,
+        4000
+      ],
+      "texture_res": 2048,
+      "needs_rig": false,
+      "rig_type": "none",
+      "animations": [],
+      "real_world_height_m": 1.78,
+      "notes": "MODULAR body: coat + head only. Hat/satchel/map tube are separate rigid props attached to bones at runtime."
+    },
+    {
+      "id": "surveyor_hat",
+      "category": "prop",
+      "priority": 1,
+      "concept_prompt": "single object, product shot, centered, isolated on a plain neutral flat light-grey background, even soft diffuse lighting, no cast shadows, no ground, no person, no mannequin, no head, a single wide-brimmed sun-faded canvas field hat with a dark band, round smoked-glass goggles with brass rims resting on the hat band at the front, three-quarter view, stylized realism, painterly hand-painted PBR look, sun-bleached palette of straw gold, chalk white and cool shadow tones only in the ambient light, slightly wrong uncanny over-bright mood, strong readable silhouette, high detail, 3D-asset concept art",
+      "negative_prompt": "blurry, low quality, text, watermark, signature, logo, cropped, multiple objects, background scene, cast shadow, ground plane, dramatic lighting, photo realistic skin pores, gore, blood, wounds, extra limbs, deformed, modern clothing, neon colors, oversaturated, anime, cartoon outline, holding an object, weapon in hand, sickle, scythe, staff, praying hands, hands clasped, arms at sides, fused arms, arms merged into body, cropped, extra limbs, person, mannequin, head, hands, worn, figure, multiple objects",
+      "tri_budget": [
+        8000,
+        3000,
+        1000
+      ],
+      "texture_res": 1024,
+      "needs_rig": false,
+      "rig_type": "none",
+      "animations": [],
+      "real_world_height_m": 0.14,
+      "notes": "Rigid prop of the modular Surveyor; attached to a bone at runtime."
+    },
+    {
+      "id": "surveyor_satchel",
+      "category": "prop",
+      "priority": 1,
+      "concept_prompt": "single object, product shot, centered, isolated on a plain neutral flat light-grey background, even soft diffuse lighting, no cast shadows, no ground, no person, no mannequin, no head, a single weathered brown leather messenger satchel with a flap, brass buckles and a short leather shoulder strap, three-quarter view, stylized realism, painterly hand-painted PBR look, sun-bleached palette of straw gold, chalk white and cool shadow tones only in the ambient light, slightly wrong uncanny over-bright mood, strong readable silhouette, high detail, 3D-asset concept art",
+      "negative_prompt": "blurry, low quality, text, watermark, signature, logo, cropped, multiple objects, background scene, cast shadow, ground plane, dramatic lighting, photo realistic skin pores, gore, blood, wounds, extra limbs, deformed, modern clothing, neon colors, oversaturated, anime, cartoon outline, holding an object, weapon in hand, sickle, scythe, staff, praying hands, hands clasped, arms at sides, fused arms, arms merged into body, cropped, extra limbs, person, mannequin, head, hands, worn, figure, multiple objects",
+      "tri_budget": [
+        8000,
+        3000,
+        1000
+      ],
+      "texture_res": 1024,
+      "needs_rig": false,
+      "rig_type": "none",
+      "animations": [],
+      "real_world_height_m": 0.28,
+      "notes": "Rigid prop of the modular Surveyor; attached to a bone at runtime."
+    },
+    {
+      "id": "surveyor_map_tube",
+      "category": "prop",
+      "priority": 1,
+      "concept_prompt": "single object, product shot, centered, isolated on a plain neutral flat light-grey background, even soft diffuse lighting, no cast shadows, no ground, no person, no mannequin, no head, a single rolled map tube: a long cylindrical weathered leather and brass case with end caps and a leather carrying strap, standing upright, slightly angled view, stylized realism, painterly hand-painted PBR look, sun-bleached palette of straw gold, chalk white and cool shadow tones only in the ambient light, slightly wrong uncanny over-bright mood, strong readable silhouette, high detail, 3D-asset concept art",
+      "negative_prompt": "blurry, low quality, text, watermark, signature, logo, cropped, multiple objects, background scene, cast shadow, ground plane, dramatic lighting, photo realistic skin pores, gore, blood, wounds, extra limbs, deformed, modern clothing, neon colors, oversaturated, anime, cartoon outline, holding an object, weapon in hand, sickle, scythe, staff, praying hands, hands clasped, arms at sides, fused arms, arms merged into body, cropped, extra limbs, person, mannequin, head, hands, worn, figure, multiple objects",
+      "tri_budget": [
+        8000,
+        3000,
+        1000
+      ],
+      "texture_res": 1024,
+      "needs_rig": false,
+      "rig_type": "none",
+      "animations": [],
+      "real_world_height_m": 0.75,
+      "notes": "Rigid prop of the modular Surveyor; attached to a bone at runtime."
+    },
+    {
+      "id": "pallid_mask",
+      "category": "creature",
+      "priority": 1,
+      "concept_prompt": "single object, product shot, centered, isolated on a plain neutral flat light-grey background, even soft diffuse lighting, no cast shadows, no ground, no person, no head behind it, a single eerie smooth porcelain theatre mask, pale bone-white glazed ceramic with fine hairline cracks and faint gold kintsugi seams, serene expressionless face, empty pitch-black almond eye holes, slightly too long chin, thin closed lips, faint yellow tint at the edges, a frayed strip of pale yellow silk ribbon trailing from one side, three-quarter view, stylized realism, painterly hand-painted PBR look, sun-bleached palette of chalk white, straw gold and cool shadow tones, slightly wrong uncanny over-bright mood, strong readable silhouette, high detail, 3D-asset concept art",
+      "negative_prompt": "blurry, low quality, text, watermark, signature, logo, cropped, multiple objects, background scene, cast shadow, ground plane, dramatic lighting, photo realistic skin pores, gore, blood, wounds, extra limbs, deformed, modern clothing, neon colors, oversaturated, anime, cartoon outline, holding an object, weapon in hand, sickle, scythe, staff, praying hands, hands clasped, arms at sides, fused arms, arms merged into body, cropped, extra limbs, person, mannequin, hands, worn, figure, multiple objects, skull, horns, teeth, blood, monster face, open mouth, screaming",
+      "tri_budget": [
+        20000,
+        6000,
+        2000
+      ],
+      "texture_res": 2048,
+      "needs_rig": false,
+      "rig_type": "none",
+      "animations": [],
+      "real_world_height_m": 0.45,
+      "notes": "Pallid Mask floating enemy (micro v1 FPS). Rigid; motion procedural in src/fps/enemies."
+    }
+  ]
+}

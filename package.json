@@ -1,0 +1,25 @@
+{
+  "name": "noontide",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "NOONTIDE - daylight-dread mythic exploration game (Three.js + Vite)",
+  "scripts": {
+    "postinstall": "node scripts/copy-basis.mjs",
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "assets:validate": "node scripts/validate-manifest.mjs"
+  },
+  "dependencies": {
+    "postprocessing": "^6.39.6",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/extensions": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
+    "meshoptimizer": "^1.3.0",
+    "vite": "^8.4.2"
+  }
+}

@@ -1,0 +1,118 @@
+{
+  "id": "expedition_tent",
+  "lods": [
+    {
+      "lod": 0,
+      "tri_budget": 10000,
+      "tris": 10000,
+      "textures": [
+        {
+          "w": 1024,
+          "h": 1024,
+          "fmt": "ktx2",
+          "bytes": 1125968
+        },
+        {
+          "w": 1024,
+          "h": 1024,
+          "fmt": "ktx2",
+          "bytes": 255177
+        },
+        {
+          "w": 1024,
+          "h": 1024,
+          "fmt": "ktx2",
+          "bytes": 1234133
+        }
+      ],
+      "bytes": 2728908,
+      "rigged": false,
+      "animations": []
+    },
+    {
+      "lod": 1,
+      "tri_budget": 4000,
+      "tris": 4000,
+      "textures": [
+        {
+          "w": 512,
+          "h": 512,
+          "fmt": "ktx2",
+          "bytes": 300676
+        },
+        {
+          "w": 512,
+          "h": 512,
+          "fmt": "ktx2",
+          "bytes": 88422
+        },
+        {
+          "w": 512,
+          "h": 512,
+          "fmt": "ktx2",
+          "bytes": 326143
+        }
+      ],
+      "bytes": 774760,
+      "rigged": false,
+      "animations": []
+    },
+    {
+      "lod": 2,
+      "tri_budget": 1200,
+      "tris": 1200,
+      "textures": [
+        {
+          "w": 256,
+          "h": 256,
+          "fmt": "ktx2",
+          "bytes": 78951
+        },
+        {
+          "w": 256,
+          "h": 256,
+          "fmt": "ktx2",
+          "bytes": 25649
+        },
+        {
+          "w": 256,
+          "h": 256,
+          "fmt": "ktx2",
+          "bytes": 84292
+        }
+      ],
+      "bytes": 215116,
+      "rigged": false,
+      "animations": []
+    }
+  ],
+  "real_world_height_m": 2.4,
+  "bbox_m": [
+    1.99,
+    1.576,
+    0.941
+  ],
+  "rigged": false,
+  "rig_notes": [],
+  "source": {
+    "concept_model": "Tongyi-MAI/Z-Image-Turbo",
+    "concept_seed": 1234,
+    "concept_variant": 1,
+    "image_to_3d": "Hunyuan3D-2.1 (shape DiT + PaintPBR)",
+    "cleanup": "Blender 4.5.17",
+    "optimize": "gltf-transform 4.5.1 (meshopt + KTX2 UASTC albedo/normal, ETC1S ORM); normal+AO baked from Hunyuan shape mesh (Blender Cycles)"
+  },
+  "seed": 1234,
+  "compression": "EXT_meshopt_compression + KHR_texture_basisu (needs MeshoptDecoder + KTX2Loader)",
+  "timings_s": {
+    "cleanup_s": 8.81846308708191,
+    "optimize_s": 16.194655179977417,
+    "preview_s": 4.275569200515747,
+    "mesh_shape_s": 30.957937002182007,
+    "mesh_paint_s": 53.84170055389404
+  },
+  "cost_usd_est": {
+    "finish_cpu": 0.0041
+  },
+  "convention": "+Y up, asset front faces -Z, meters, origin at base/feet"
+}

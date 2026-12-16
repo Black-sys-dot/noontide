@@ -1,0 +1,12 @@
+import * as N from '../noise.js';
+const t = (name, f) => { const a = performance.now(); const r = f(); console.log(name, (performance.now() - a).toFixed(0), 'ms'); return r; };
+const shape = t('shape64', () => N.genShape3D(64));
+const detail = t('detail32', () => N.genDetail3D(32));
+const wx = t('weather256', () => N.genWeather(256));
+t('noise2d256', () => N.genNoise2D(256));
+const bn = t('blue64', () => N.genBlueNoise(64));
+const stat = (a, c, n = 4) => { let s = 0, mn = 255, mx = 0; for (let i = c; i < a.length; i += n) { s += a[i]; mn = Math.min(mn, a[i]); mx = Math.max(mx, a[i]); } return `mean ${(s / (a.length / n) / 255).toFixed(3)} min ${mn} max ${mx}`; };
+for (let c = 0; c < 4; c++) console.log('shape ch' + c, stat(shape, c));
+for (let c = 0; c < 4; c++) console.log('detail ch' + c, stat(detail, c));
+for (let c = 0; c < 4; c++) console.log('weather ch' + c, stat(wx, c));
+console.log('blue', stat(bn, 0, 1));

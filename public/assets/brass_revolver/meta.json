@@ -1,0 +1,118 @@
+{
+  "id": "brass_revolver",
+  "lods": [
+    {
+      "lod": 0,
+      "tri_budget": 12000,
+      "tris": 12000,
+      "textures": [
+        {
+          "w": 1024,
+          "h": 1024,
+          "fmt": "ktx2",
+          "bytes": 1014526
+        },
+        {
+          "w": 1024,
+          "h": 1024,
+          "fmt": "ktx2",
+          "bytes": 252120
+        },
+        {
+          "w": 1024,
+          "h": 1024,
+          "fmt": "ktx2",
+          "bytes": 1192406
+        }
+      ],
+      "bytes": 2556464,
+      "rigged": false,
+      "animations": []
+    },
+    {
+      "lod": 1,
+      "tri_budget": 5000,
+      "tris": 5000,
+      "textures": [
+        {
+          "w": 512,
+          "h": 512,
+          "fmt": "ktx2",
+          "bytes": 282466
+        },
+        {
+          "w": 512,
+          "h": 512,
+          "fmt": "ktx2",
+          "bytes": 92617
+        },
+        {
+          "w": 512,
+          "h": 512,
+          "fmt": "ktx2",
+          "bytes": 321627
+        }
+      ],
+      "bytes": 746040,
+      "rigged": false,
+      "animations": []
+    },
+    {
+      "lod": 2,
+      "tri_budget": 1500,
+      "tris": 1500,
+      "textures": [
+        {
+          "w": 256,
+          "h": 256,
+          "fmt": "ktx2",
+          "bytes": 75078
+        },
+        {
+          "w": 256,
+          "h": 256,
+          "fmt": "ktx2",
+          "bytes": 27550
+        },
+        {
+          "w": 256,
+          "h": 256,
+          "fmt": "ktx2",
+          "bytes": 83593
+        }
+      ],
+      "bytes": 207340,
+      "rigged": false,
+      "animations": []
+    }
+  ],
+  "real_world_height_m": 0.28,
+  "bbox_m": [
+    1.992,
+    0.326,
+    1.047
+  ],
+  "rigged": false,
+  "rig_notes": [],
+  "source": {
+    "concept_model": "Tongyi-MAI/Z-Image-Turbo",
+    "concept_seed": 1234,
+    "concept_variant": 2,
+    "image_to_3d": "Hunyuan3D-2.1 (shape DiT + PaintPBR)",
+    "cleanup": "Blender 4.5.17",
+    "optimize": "gltf-transform 4.5.1 (meshopt + KTX2 UASTC albedo/normal, ETC1S ORM); normal+AO baked from Hunyuan shape mesh (Blender Cycles)"
+  },
+  "seed": 1234,
+  "compression": "EXT_meshopt_compression + KHR_texture_basisu (needs MeshoptDecoder + KTX2Loader)",
+  "timings_s": {
+    "cleanup_s": 7.384754419326782,
+    "optimize_s": 15.315203666687012,
+    "preview_s": 3.8550291061401367,
+    "mesh_shape_s": 30.281017780303955,
+    "mesh_paint_s": 52.75136184692383
+  },
+  "cost_usd_est": {
+    "finish_cpu": 0.0038
+  },
+  "convention": "+Y up, asset front faces -Z, meters, origin at base/feet"
+}

@@ -1,0 +1,13 @@
+node_modules
+dist
+.venv
+public/basis
+tools/out
+# local-only working data
+backups/
+modal/_work/
+*.bak
+*.bak2
+.claude/scheduled_tasks.lock
+__pycache__/
+*.pyc

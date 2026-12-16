@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>NOONTIDE - showcase</title>
+<script>if(/[?&]shot\b/.test(location.search)){window.__shotHold=new Image();window.__shotHold.src="/__shot_hold?"+Date.now();
+// ?shot: forward console errors/warnings + uncaught errors to scripts/shot.mjs (printed there as [log])
+const send=(k,m)=>{try{fetch("/__shot_log?"+encodeURIComponent(k+": "+String(m).slice(0,6000)))}catch(e){}};
+for(const k of["error","warn"]){const o=console[k];console[k]=(...a)=>{send(k,a.map(String).join(" "));o.apply(console,a)}}
+addEventListener("error",e=>send("uncaught",e.message+" @"+(e.filename||"")+":"+e.lineno));addEventListener("unhandledrejection",e=>send("rejection",e.reason&&e.reason.stack||e.reason));}</script>
+<style>
+  html,body{margin:0;height:100%;background:#e9e2cf;overflow:hidden;font-family:Georgia,'Times New Roman',serif;color:#f4ecd6}
+  canvas#game{display:block;width:100vw;height:100vh;cursor:crosshair}
+  .panel{position:fixed;background:rgba(24,20,14,.52);backdrop-filter:blur(3px);border:1px solid rgba(244,236,214,.16);border-radius:3px;font-size:12.5px;line-height:1.5;letter-spacing:.02em}
+  #hint{left:16px;bottom:16px;padding:9px 13px;max-width:430px}
+  #hint b{color:#f2c75c;font-weight:normal;letter-spacing:.06em}
+  #hint .t{font-size:11px;letter-spacing:.2em;text-transform:uppercase;color:#d9cfae;margin-bottom:4px}
+  #ctl{right:16px;top:14px;padding:8px 12px;display:flex;flex-direction:column;gap:6px;min-width:210px}
+  #ctl label{display:flex;justify-content:space-between;align-items:center;gap:10px}
+  #ctl select,#ctl input{font:inherit;background:rgba(0,0,0,.35);color:#f4ecd6;border:1px solid rgba(244,236,214,.25);border-radius:2px}
+  #ctl input[type=range]{width:120px;padding:0}
+  #view{left:50%;top:18px;transform:translateX(-50%);padding:5px 16px;font-size:12px;letter-spacing:.22em;text-transform:uppercase;opacity:0;transition:opacity .6s}
+  #dbg{left:16px;top:14px;padding:6px 10px;font:11.5px/1.45 ui-monospace,monospace;white-space:pre;display:none}
+  #load{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;background:#e9e2cf;color:#3b3526;font-size:15px;letter-spacing:.3em;text-transform:uppercase;transition:opacity .8s;z-index:5}
+  #load small{display:block;margin-top:12px;font-size:11px;letter-spacing:.12em;text-transform:none;opacity:.7}
+  .hide{display:none!important}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="load">Noontide<small id="loadmsg">loading terrain and sky...</small></div>
+<div id="view" class="panel"></div>
+<div id="dbg" class="panel"></div>
+<div id="ctl" class="panel">
+  <label>Quality <select id="q"><option>low</option><option>medium</option><option selected>high</option><option>ultra</option></select></label>
+  <label>Time <input id="hour" type="range" min="4.5" max="20" step="0.05" value="10.5"><span id="clock" style="min-width:42px;text-align:right">10:30</span></label>
+</div>
+<div id="hint" class="panel">
+  <div class="t">Noontide showcase</div>
+  <b>WASD</b> walk &nbsp;<b>Shift</b> run &nbsp;<b>Mouse</b> look (click to capture) &nbsp;<b>V</b> first person &nbsp;<b>F</b> weapon<br>
+  <b>[</b> <b>]</b> time of day &nbsp;<b>1-5</b> viewpoints &nbsp;<b>Wheel</b> zoom &nbsp;<b>H</b> hide this
+</div>
+<script type="module" src="/src/demo/demo.js"></script>
+</body>
+</html>
