@@ -196,6 +196,7 @@ export function initFps(o) {
     for (let i = 0; i < (ENERGY ? 1 : 3); i++) fx.puff(_mw, ENERGY ? 0xffc8e8 : 0xd9d6d0, 0.08 + i * 0.03, 1.6 + i * 0.3, new THREE.Vector3(rnd(-0.1, 0.1), 0.25, rnd(-0.1, 0.1)).add(_d.set(-Math.sin(C.yaw), 0, -Math.cos(C.yaw)).multiplyScalar(0.5)), 5, 0.35);
     const hs = hitscan(); if (ENERGY) { _d.set(-Math.sin(C.yaw) * Math.cos(C.pitch), Math.sin(C.pitch), -Math.cos(C.yaw) * Math.cos(C.pitch)); fx.bolt(_mw, hs ? hs.p : _mw.clone().addScaledVector(_d, 90)); }
     applyHit(hs); hud.setAmmo(ammo(), S.cylDeg); hud.fire?.();
+    if (ammo() < 1 && CFG.autoReload) S.autoReload = 0.3; // empty -> reload on its own after the last shot reads
     return true;
   }
   function reload() {
@@ -260,7 +261,7 @@ export function initFps(o) {
     if (!S.paused && S.started && !S.dead && !S.ended) {
       if (!S.cap) { S.dayT += dt; setHour(hourNow()); }
       if (L) director(dt);
-      S.cd = Math.max(0, S.cd - dt); S.tonic = Math.max(0, (S.tonic || 0) - dt); S.since += dt; S.noHurt += dt; stepReload(dt);
+      S.cd = Math.max(0, S.cd - dt); S.tonic = Math.max(0, (S.tonic || 0) - dt); if (S.autoReload > 0 && (S.autoReload -= dt) <= 0) { S.autoReload = 0; reload(); } S.since += dt; S.noHurt += dt; stepReload(dt);
       const fc = L?.mod.fc; const shade = fc ? (fc.pShade || fc.pExposure < 0.2) : false; shadeF.v += ((shade ? 1 : 0) - shadeF.v) * (1 - Math.exp(-3 * dt));
       if (shade && S.noHurt > CFG.regenDelay && state.player.hp < CFG.hp) state.player.hp = Math.min(CFG.hp, state.player.hp + CFG.regenShade * dt);
       if (state.player.hp <= 0) die();
@@ -305,7 +306,7 @@ export function initFps(o) {
         vmHolder.position.y += PROF.offset[1] + PROF.adsOffset[1] * ads;
         vmHolder.position.z += PROF.offset[2] + PROF.adsOffset[2] * ads;
         // charm: real 2-axis pendulum hanging from the ring, driven by gun acceleration (recoil, sway, strafe, mouse-look, reload motion)
-        const ch = N.charm; if (ch) { const hp = vmHolder.position, h1 = charm.p1, h2 = charm.p2;
+        const ch = N.charm; if (ch && !CFG.showCharm) ch.n.visible = false; if (ch && CFG.showCharm) { const hp = vmHolder.position, h1 = charm.p1, h2 = charm.p2;
           if (dt > 0 && charm.n > 1) {
             const axVm = (hp.x - 2 * h1.x + h2.x) / (dt * dt), azVm = (hp.z - 2 * h1.z + h2.z) / (dt * dt), ayVm = (hp.y - 2 * h1.y + h2.y) / (dt * dt);
             const rX = Math.cos(C.yaw), rZ = -Math.sin(C.yaw), fX = -Math.sin(C.yaw), fZ = -Math.cos(C.yaw);
@@ -397,7 +398,7 @@ export function initFps(o) {
     vmS.swayX = vmS.swayY = vmS.swayVX = vmS.swayVY = 0; vmS.pyaw = C.yaw; vmS.ppitch = C.pitch; landY = landV = minAirVy = 0; wasGrounded = true; state.player.hp = Math.min(CFG.hp, state.player.hp > 1e5 ? CFG.hp : state.player.hp);
     update(0); pause(true);
   }
-  function reset() { S.tonic = 0; landY = landV = minAirVy = 0; wasGrounded = true;
+  function reset() { S.tonic = 0; S.autoReload = 0; landY = landV = minAirVy = 0; wasGrounded = true;
     EN?.reset();
     S.loaded.fill(true); S.cur = 0; S.cd = 0; S.since = 9; S.reload = null;
     S.dead = false; S.ended = false; S.dayT = 0; S.noHurt = 0; S.kills = 0; S.shots = 0;

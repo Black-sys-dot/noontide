@@ -12,7 +12,7 @@ export const FPS_CFG = {
   spreadHip: 0.011, spreadAds: 0.0018,
   dayLen: 480, hourStart: 5.0, hourEnd: 19.5,   // compressed day (seconds, hours)
   kingHour: 18.6, noonHour: [11.4, 12.9],
-  hp: 100, regenShade: 5, regenDelay: 3, tonicHeal: 35, tonicCooldown: 5, // Q = field tonic (test build: unlimited, 5 s cooldown)
+  hp: 100, regenShade: 5, regenDelay: 3, tonicHeal: 35, tonicCooldown: 5, autoReload: true, showCharm: false, // Q = field tonic (test build: unlimited, 5 s cooldown)
   saintDamage: 25, noonwifeDamage: 35, noonwifeStagger: 2,
   profiles: {
     arcflare: {
