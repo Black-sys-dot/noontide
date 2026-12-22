@@ -37,6 +37,7 @@ export function createEnemies({
   const fx = createEnemyFx({ scene, groundHeight: safeGround });
   const deps = {
     scene,
+    camera,
     groundHeight: safeGround,
     getSunweight,
     getPlayer,

@@ -122,16 +122,30 @@ export function createFx({ scene, heightAt }) {
   function bolt(a, b) { const t = bolts.find((x) => !x.on) || bolts[0]; t.on = true; t.a.copy(a); t.d.copy(b).sub(a); t.D = t.d.length(); t.d.normalize(); t.head = 0.3; t.m.visible = t.gl.visible = true; t.m.quaternion.setFromUnitVectors(_zAxis, t.d); }
   const sparks = []; for (let i = 0; i < 48; i++) { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: puffTex, color: hdr, toneMapped: false, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false })); s.visible = false; s.frustumCulled = false; root.add(s); sparks.push({ s, life: 0, v: new THREE.Vector3() }); }
   function spark(pos, normal, n = 12, size = 0.07) { for (let k = 0; k < n; k++) { const p = sparks.find((q) => q.life <= 0); if (!p) return; p.life = p.max = rnd(0.15, 0.4); p.size = size * rnd(0.5, 1.2); p.s.visible = true; p.s.position.copy(pos); p.v.set(rnd(-1, 1), rnd(-0.3, 1), rnd(-1, 1)).normalize().multiplyScalar(rnd(1, 4.5)).addScaledVector(normal, 2); } }
-  const scTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'); const r = g.createRadialGradient(32, 32, 0, 32, 32, 32); r.addColorStop(0, 'rgba(10,6,8,0.92)'); r.addColorStop(0.45, 'rgba(25,12,20,0.7)'); r.addColorStop(0.75, 'rgba(255,60,170,0.25)'); r.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = r; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })();
-  const scorches = []; for (let i = 0; i < 24; i++) { const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: scTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, fog: true })); m.visible = false; root.add(m); scorches.push({ m, life: 0 }); }
+  // ground marks: a small ragged scorch with a faint pink ember, draped over the terrain (every vertex sits on the height field), gone in ~2.6 s
+  const markTex = (draw) => { const c = document.createElement('canvas'); c.width = c.height = 96; const g = c.getContext('2d'); draw(g); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; };
+  const blob = (g, x, y, r, col, a) => { const gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, `rgba(${col},${a})`); gr.addColorStop(1, `rgba(${col},0)`); g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2); };
+  let seed = 7; const sr = () => (seed = (seed * 16807) % 2147483647) / 2147483647; // fixed pattern, no edge ever reaches the canvas border
+  const scTex = markTex((g) => { blob(g, 48, 48, 26, '14,9,7', 0.95); for (let i = 0; i < 34; i++) { const a = sr() * 6.283, r = 6 + sr() * 26; blob(g, 48 + Math.cos(a) * r, 48 + Math.sin(a) * r, 3 + sr() * 8, '18,12,9', 0.35 + 0.35 * sr()); } });
+  const emTex = markTex((g) => { blob(g, 48, 48, 13, '255,96,176', 0.75); for (let i = 0; i < 9; i++) { const a = sr() * 6.283, r = 4 + sr() * 15; blob(g, 48 + Math.cos(a) * r, 48 + Math.sin(a) * r, 2 + sr() * 3, '255,150,190', 0.8); } });
+  const SEG = 4, MARK_LIFE = 2.6;
+  const scorches = []; for (let i = 0; i < 16; i++) {
+    const g = new THREE.PlaneGeometry(1, 1, SEG, SEG);
+    const mk = (map, extra) => { const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, fog: true, ...extra })); m.visible = false; m.frustumCulled = false; root.add(m); return m; };
+    scorches.push({ g, base: g.attributes.position.array.slice(), m: mk(scTex), e: mk(emTex, { blending: THREE.AdditiveBlending, toneMapped: false }), life: 0 });
+  }
   let scCur = 0;
-  function scorch(p, n, size = 0.3) { const s = scorches[scCur++ % scorches.length]; s.life = 30; s.m.visible = true; s.m.position.copy(p).addScaledVector(n, 0.025); s.m.quaternion.setFromUnitVectors(_zAxis, n); s.m.rotateZ(Math.random() * 6); s.m.scale.setScalar(size * rnd(0.8, 1.3)); }
+  function scorch(p, size = 0.24) {
+    const s = scorches[scCur++ % scorches.length], a = Math.random() * 6.283, c = Math.cos(a), sn = Math.sin(a), k = size * rnd(0.85, 1.2), pos = s.g.attributes.position;
+    for (let i = 0; i < pos.count; i++) { const u = s.base[i * 3] * k, v = s.base[i * 3 + 1] * k, x = p.x + u * c - v * sn, z = p.z - u * sn - v * c; pos.setXYZ(i, x, heightAt(x, z) + 0.02, z); }
+    pos.needsUpdate = true; s.life = MARK_LIFE; s.m.visible = s.e.visible = true; s.m.material.opacity = 1; s.e.material.opacity = 1;
+  }
   function energyStyle(on) { if (on) { fm.color.setRGB(2.6, 0.9, 1.7); fcore.color.setRGB(3.2, 1.6, 2.6); flashLight.color.set(0xff4fb0); vmFlashLight.color.set(0xff5cb8); } }
   function updateEnergy(dt) {
     for (const t of bolts) { if (!t.on) continue; t.head += 420 * dt; const hd = Math.min(t.head, t.D), tl = Math.max(0, t.head - 2.6); if (tl >= t.D) { t.on = false; t.m.visible = t.gl.visible = false; continue; }
       const len = Math.max(0.05, hd - tl); t.m.position.copy(t.a).addScaledVector(t.d, tl + len / 2); t.m.scale.set(1, 1, len); t.gl.position.copy(t.a).addScaledVector(t.d, hd); }
     for (const p of sparks) { if (p.life <= 0) continue; p.life -= dt; if (p.life <= 0) { p.s.visible = false; continue; } p.v.y -= 7 * dt; p.s.position.addScaledVector(p.v, dt); p.s.scale.setScalar(p.size * (p.life / p.max)); }
-    for (const s of scorches) { if (s.life <= 0) continue; s.life -= dt; s.m.material.opacity = Math.min(1, s.life / 6); if (s.life <= 0) s.m.visible = false; }
+    for (const s of scorches) { if (s.life <= 0) continue; s.life -= dt; s.m.material.opacity = Math.min(1, s.life / 1.2); s.e.material.opacity = Math.max(0, 1 - (MARK_LIFE - s.life) / 1.1); if (s.life <= 0) s.m.visible = s.e.visible = false; }
   }
   const _pv = new THREE.Vector3(), _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _sc = new THREE.Vector3();
   function update(dt) {
@@ -151,6 +165,12 @@ export function createFx({ scene, heightAt }) {
   }
   return {
     root, puff, chipBurst, shatter, dustBurst, vmFlashLight, update, bolt, spark, scorch, energyStyle, flashGroup, chunks,
+    /** Clear every transient (restart / retry). */
+    reset() {
+      for (const p of puffs) { p.life = 0; p.s.visible = false; } for (const p of sparks) { p.life = 0; p.s.visible = false; } for (const s of scorches) { s.life = 0; s.m.visible = s.e.visible = false; } for (const t of bolts) { t.on = false; t.m.visible = t.gl.visible = false; }
+      for (let i = 0; i < NCH; i++) { chips[i].life = 0; chipsM.setMatrixAt(i, hid); } chipsM.instanceMatrix.needsUpdate = true;
+      for (const c of chunks.splice(0)) { root.remove(c.mesh); c.g.dispose(); if (c.groupMat && --c.groupMat.refs <= 0) c.groupMat.mat.dispose(); }
+    },
     muzzleFlash() { flashT = FLASH; }, impactFlash(pos, color = 0xdfe8ff) { impactLight.position.copy(pos); impactLight.color.set(color); impactT = 0.1; },
     get flashT() { return flashT; },
     setFlashLightPos(p) { flashLight.position.copy(p); },

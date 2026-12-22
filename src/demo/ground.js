@@ -27,7 +27,7 @@ function vnoise(x, z, seed = 0) {
 const fbm = (x, z, seed) => { let a = 0.5, s = 0; for (let i = 0; i < 3; i++) { s += a * vnoise(x, z, seed + i); x = x * 2.03 + 17.1; z = z * 2.03 + 9.2; a *= 0.5; } return s / 0.875; };
 
 export const SCULPT_MAX = 12, OBJ_MAX = 48, PATH_MAX = 40;
-const MICRO_N = 256, MICRO_P1 = 96, MICRO_P2 = 61, FIELD_W = 160;
+const MICRO_N = 256, MICRO_P1 = 96, MICRO_P2 = 61, FIELD_W = 256;
 const DELTA_N = 768, DELTA_X0 = 140, DELTA_Z0 = -1320, DELTA_SIZE = 1152; // 1.50 m / texel over [140..1292] x [-1320..-168]
 
 /** Build smoothHeight - baseHeight correction over the NE hills so terrain has zero terrace steps or sharp creases. */
@@ -230,7 +230,7 @@ vec2 objectContact(vec2 p){
   float ao = 1.0, ring = 0.0;
   for (int i = 0; i < ${OBJ_MAX}; i++) {
     vec4 o = uObj[i]; if (o.z <= 0.0) continue; float d = length(p - o.xy); if (d > o.z + 4.0) continue;
-    ao *= 1.0 - o.w * 0.42 * (1.0 - smoothstep(o.z * 0.85, o.z + 2.4, d));
+    ao *= 1.0 - o.w * 0.2 * (1.0 - smoothstep(o.z * 0.45, o.z * 1.05, d));                    // tight contact darkening only (no stain halo)
     ring = max(ring, o.w * smoothstep(o.z * 0.6, o.z * 0.95, d) * (1.0 - smoothstep(o.z + 0.4, o.z + 2.2, d)));
   }
   return vec2(ao, ring);
@@ -309,8 +309,8 @@ export function createGround() {
     for (const o of G.discs) {
       const d = Math.hypot(x - o.x, z - o.z);
       best = Math.min(best, d - o.r);
-      excl = Math.min(excl, d - (o.r * 1.15 + 0.25));
-      ao *= 1 - o.k * 0.6 * (1 - smooth(o.r * 0.85, o.r + 2.6, d));
+      excl = Math.min(excl, d - (o.r * 0.72 + 0.1));                                   // grass grows right up to (and under the edge of) every base
+      ao *= 1 - o.k * 0.3 * (1 - smooth(o.r * 0.5, o.r * 1.1, d));
       ring = Math.max(ring, o.k * smooth(o.r * 0.6, o.r * 0.95, d) * (1 - smooth(o.r + 0.4, o.r + 2.2, d)));
     }
     return { d: best, excl, ao, ring };
@@ -330,9 +330,11 @@ export function createGround() {
     const hx = sAt(x - 1, z) - sAt(x + 1, z), hz = sAt(x, z - 1) - sAt(x, z + 1), slope = 1 - 2 / Math.hypot(hx, 2, hz);
     const n1 = fbm(x / 15, z / 15, 3), n2 = vnoise(x / 3.2, z / 3.2, 8), n3 = vnoise(x / 1.3, z / 1.3, 9);
     const pd = G.segs.length ? G.pathDist(x, z) : 1e9, hw = G.pathHalf, disc = G.discDist(x, z);
-    let grass = 0.22 + 0.78 * smooth(0.28, 0.62, n1); grass *= 0.62 + 0.76 * n2; grass *= 0.8 + 0.4 * n3;
-    grass *= smooth(0.7 * hw, 1.7 * hw, pd) * (1 - smooth(0.13, 0.34, slope)) * smooth(0.0, 0.75, disc.excl);
-    grass *= 1 - 0.55 * disc.ring;
+    // drifts: wind-stretched dense patches beside open ground (bold shapes instead of an even spread)
+    const ax = (x * 0.8 + z * 0.6) / 17, az = (-x * 0.6 + z * 0.8) / 7.5, drift = smooth(0.46, 0.6, fbm(ax + (n1 - 0.5) * 1.2, az, 31));
+    let grass = 0.13 + 0.87 * drift; grass *= 0.72 + 0.56 * n2; grass *= 0.85 + 0.3 * n3;
+    grass = Math.max(grass, 0.85 * disc.ring * smooth(0.3, 0.7, n3 + 0.2));       // tufts crowd the foot of every landmark
+    grass *= smooth(0.7 * hw, 1.7 * hw, pd) * (1 - smooth(0.13, 0.34, slope)) * smooth(0.0, 0.5, disc.excl);
     for (const c of G.clearings) grass *= 1 - c[3] * (1 - smooth(c[2] * 0.45, c[2], Math.hypot(x - c[0], z - c[1])));
     let peb = 0.12 + 0.35 * smooth(0.45, 0.8, vnoise(x / 6, z / 6, 21)) + 0.3 * smooth(0.12, 0.34, slope);
     peb += 0.75 * (1 - smooth(hw * 0.9, hw * 2.8, pd)) * (0.5 + n3) + 1.4 * disc.ring;

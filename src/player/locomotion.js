@@ -120,7 +120,10 @@ export function createLocomotion(model, clips) {
     setW('shoot', 0, shootW * (1 - reloadW)); setW('reload', 0, reloadW);
     // ---- shared phase drives the cycles; everything else free-runs
     for (const [k, c] of Object.entries(CYC)) { const e = acts[k]; if (!e) continue; const t = ((S.ph + c.off) % 1) * e.dur; e.lo.timeScale = e.up.timeScale = 0; e.lo.time = e.up.time = t; }
+    // the mixer skips bones whose value did not change (paused game, dt 0), so the yaw/IK added below would pile up: start from the clean animated pose
+    for (const [b, q] of posed) b.quaternion.copy(q);
     mixer.update(dt);
+    for (const [b, q] of posed) q.copy(b.quaternion);
     // ---- procedural 8-way: the pelvis keeps facing (mostly) the aim, only a mild yaw (max ~34 deg) toward travel + the spine counter-rotates; a pure sideways
     //      pelvis (the old 77 deg) twisted and flared the long coat. The leg cycle stays forward/reversed, the lean (surveyorRig) sells the direction.
     const dA = clamp(S.dirAng, -1.6, 1.6), fold = Math.sign(dA) * Math.min(Math.abs(dA) * 0.36, 0.6) * (1 - air * 0.8) * clamp(sp / 1.2, 0, 1);
@@ -136,6 +139,7 @@ export function createLocomotion(model, clips) {
   const LEG = { L: { th: null, sh: null, ft: null }, R: { th: null, sh: null, ft: null } };
   for (const sd of ['L', 'R']) { LEG[sd].th = bone('thigh_' + sd); LEG[sd].sh = bone('shin_' + sd); LEG[sd].ft = bone('foot_' + sd); }
   const ARM = { th: bone('upper_arm_L'), sh: bone('forearm_L'), ft: bone('hand_L') };
+  const posed = new Map([B.hips, B.s1, B.s2, B.s3, LEG.L.th, LEG.L.sh, LEG.L.ft, LEG.R.th, LEG.R.sh, LEG.R.ft, ARM.th, ARM.sh, ARM.ft].filter(Boolean).map((x) => [x, x.quaternion.clone()])); // bones changed after the mixer
   /** rotate `b` (world) so the world direction (from -> to) swings onto (from -> goal) */
   function aim(b, from, to, goal) {
     _u.copy(to).sub(from).normalize(); _n.copy(goal).sub(from).normalize(); _w.setFromUnitVectors(_u, _n);

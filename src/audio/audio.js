@@ -22,7 +22,7 @@ export default function create(ctx) {
   const { bus, state } = ctx;
   let E = null, amb = null, sfx = null, music = null, radio = null;
   const offs = []; let unlocked = false, time = 0, region = 'steppe', surface = 'grass', omen = false, silenceOverride = null;
-  let kingExtra = 0, performance = false, stepAcc = 0, lastPos = null, evSteps = 0, wasBand = null, regionT = 0, sinceStep = 99;
+  let forcedRegion = null, kingExtra = 0, performance = false, stepAcc = 0, lastPos = null, evSteps = 0, wasBand = null, regionT = 0, sinceStep = 99;
   const mod = (n) => { try { return ctx.modules.get(n); } catch { return null; } };
   const on = (evt, fn) => { if (evt) offs.push(bus.on(evt, fn)); };
   const normRegion = (r) => { const s = String((r && (r.id || r.name)) || r || '').toLowerCase(); return /wood|birch/.test(s) ? 'wood' : /ridge|chalk/.test(s) ? 'ridge' : 'steppe'; };
@@ -86,6 +86,7 @@ export default function create(ctx) {
     name: 'audio', deps: [],
     get engine() { return E; }, get unlocked() { return unlocked; }, get radio() { return radio; },
     play, speak: (l, o) => sfx?.speak(l, o), bell: (n = 1) => sfx?.bellStrike('noon', n, 12), toll: (k, c, w) => sfx?.toll(k, c, w), stinger: (k) => music?.stinger(k),
+    setRegion(r) { forcedRegion = r || null; }, // a host that knows its ground better than world.regionAt (the FPS demo)
     setNoonSilence(w) { silenceOverride = w == null ? null : clamp(w); },
     setAmbience(band) { wasBand = band; }, // band-state hint; ambience is driven continuously from state.sun.weight
     setVolume(b, v) { E?.setBusVol(b, clamp(v)); }, getAnalyser: () => radio?.analyser || null,
@@ -103,6 +104,7 @@ export default function create(ctx) {
       if (!E || E.ac.state !== 'running') return; time += dt; const W = state.sun?.weight ?? 0, hour = state.time?.hour ?? 12, tier = state.yellow?.tier || 0, p = playerPos();
       E.updateListener(ctx.camera);
       regionT -= dt; if (regionT <= 0 && p) { regionT = 0.5; const w = mod('world'); try { region = normRegion(w?.regionAt?.(p.x, p.z) ?? (p.x < -150 ? 'wood' : p.x > 250 && p.z < -150 ? 'ridge' : 'steppe')); } catch { region = 'steppe'; } surface = region === 'wood' ? 'leaves' : region === 'ridge' ? 'chalk' : 'grass'; }
+      if (forcedRegion) region = forcedRegion;
       const dread = readDread(), noonSilence = Math.max(silenceOverride ?? 0, omen ? 0.85 : 0, ss(0.78, 0.96, W));
       amb.update({ dt, time, W, hour, region, wind: readWind(), tier, day: state.time?.day ?? 1, noonSilence, exposure: state.sun?.exposure ?? 1 });
       music.update({ dt, time, W, hour, dread, tier });

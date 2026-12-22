@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>NOONTIDE - showcase</title>
+<title>NOONTIDE</title>
 <script>if(/[?&]shot\b/.test(location.search)){window.__shotHold=new Image();window.__shotHold.src="/__shot_hold?"+Date.now();
 // ?shot: forward console errors/warnings + uncaught errors to scripts/shot.mjs (printed there as [log])
 const send=(k,m)=>{try{fetch("/__shot_log?"+encodeURIComponent(k+": "+String(m).slice(0,6000)))}catch(e){}};
@@ -21,15 +21,22 @@ addEventListener("error",e=>send("uncaught",e.message+" @"+(e.filename||"")+":"+
   #ctl select,#ctl input{font:inherit;background:rgba(0,0,0,.35);color:#f4ecd6;border:1px solid rgba(244,236,214,.25);border-radius:2px}
   #ctl input[type=range]{width:120px;padding:0}
   #view{left:50%;top:18px;transform:translateX(-50%);padding:5px 16px;font-size:12px;letter-spacing:.22em;text-transform:uppercase;opacity:0;transition:opacity .6s}
-  #dbg{left:16px;top:14px;padding:6px 10px;font:11.5px/1.45 ui-monospace,monospace;white-space:pre;display:none}
-  #load{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;background:#e9e2cf;color:#3b3526;font-size:15px;letter-spacing:.3em;text-transform:uppercase;transition:opacity .8s;z-index:5}
-  #load small{display:block;margin-top:12px;font-size:11px;letter-spacing:.12em;text-transform:none;opacity:.7}
+  #dbg{right:16px;top:14px;text-align:right;padding:6px 10px;font:11.5px/1.45 ui-monospace,monospace;white-space:pre;display:none}
+  @font-face{font-family:'CormorantLoad';src:url('/fonts/cormorant-garamond/CormorantGaramond-Variable.ttf') format('truetype');font-weight:300 700}
+  #load{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#1c1710;color:#2a2116;font-family:'CormorantLoad',Georgia,serif;transition:opacity .8s;z-index:40}
+  #load .sheet{width:min(400px,82vw);padding:30px 40px 26px;text-align:center;background:linear-gradient(100deg,#d8c494,#ecdfbe 9%,#e9dab4 60%,#d5c08e);border:1px solid #6b5630;border-radius:3px;box-shadow:0 18px 60px rgba(0,0,0,.6),inset 0 0 60px rgba(120,90,40,.35)}
+  #load h1{margin:0 0 12px;font-size:44px;font-weight:600;letter-spacing:.16em}
+  #load small{display:block;font-size:16px;font-style:italic;min-height:22px}
+  #load .bar{height:6px;margin:14px 0 6px;border:1px solid #6b5630;background:#cdb988;overflow:hidden;position:relative}
+  #load .bar i{display:block;height:100%;width:4%;background:#7c5a1c;transition:width .4s}
+  #load .bar b{position:absolute;top:0;bottom:0;width:60px;background:linear-gradient(90deg,transparent,rgba(255,246,214,.8),transparent);animation:sweep 1.4s linear infinite}
+  @keyframes sweep{from{transform:translateX(-60px)}to{transform:translateX(360px)}}
   .hide{display:none!important}
 </style>
 </head>
 <body>
 <canvas id="game"></canvas>
-<div id="load">Noontide<small id="loadmsg">loading terrain and sky...</small></div>
+<div id="load"><div class="sheet"><h1>NOONTIDE</h1><div class="bar"><i id="loadbar"></i><b></b></div><small id="loadmsg">loading terrain and sky...</small></div></div>
 <div id="view" class="panel"></div>
 <div id="dbg" class="panel"></div>
 <div id="ctl" class="panel">

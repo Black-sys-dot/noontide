@@ -26,6 +26,7 @@ Authoritative: `modal billing report --for today`. Not included: image builds, V
 | noonwife_scythe | 0.013 | 0.005 | 0.000 | 0.000 | 0.018 |
 | pallid_mask | 0.028 | 0.001 | 0.127 | 0.004 | 0.159 |
 | play_script_book | 0.013 | 0.004 | 0.066 | 0.003 | 0.085 |
+| ref_test | 0.000 | 0.002 | 0.095 | 0.004 | 0.100 |
 | rune_carbine | 0.000 | 0.000 | 0.050 | 0.004 | 0.054 |
 | shade_grenade | 0.042 | 0.000 | 0.230 | 0.010 | 0.282 |
 | sky_cirrus_atlas | 0.019 | 0.000 | 0.000 | 0.001 | 0.020 |
@@ -49,7 +50,7 @@ Authoritative: `modal billing report --for today`. Not included: image builds, V
 | wheat_clump | 0.026 | 0.011 | 0.086 | 0.004 | 0.128 |
 | yellow_sign_stone | 0.013 | 0.000 | 0.066 | 0.004 | 0.083 |
 
-**Ledger total: $3.38**  (project ceiling $20; account ~$22)
+**Ledger total: $3.48**  (project ceiling $20; account ~$22)
 
 ## Dev log (pre-ledger spend, estimated)
 - Weight prefetch (CPU 4c, ~9 min): ~$0.01

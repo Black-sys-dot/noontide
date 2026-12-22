@@ -142,6 +142,7 @@ function createWingMaterial(side) {
         #endif
         vec4 wp = modelMatrix * instM * vec4(rotP, 1.0);
         vWorldPos = wp.xyz;
+        vAlpha *= smoothstep(0.8, 1.5, distance((modelMatrix * instM * vec4(0.0, 0.0, 0.0, 1.0)).xyz, cameraPosition)); // never a raw wing on the lens
         vWorldNormal = normalize(mat3(modelMatrix) * mat3(instM) * rotN);
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
@@ -214,7 +215,7 @@ function createWingMaterial(side) {
 /**
  * Creates and manages the Noon Moth swarm (boids, sun attraction, dive attacks, InstancedMesh).
  */
-export function createNoonMoths({ scene, groundHeight, getSunweight, getPlayer, damagePlayer, sfx, fx }) {
+export function createNoonMoths({ scene, camera, groundHeight, getSunweight, getPlayer, damagePlayer, sfx, fx }) {
   const cfg = ENEMY_CFG.moths;
   const MAX = cfg.maxPool;
 
@@ -231,6 +232,8 @@ export function createNoonMoths({ scene, groundHeight, getSunweight, getPlayer, 
     emissive: 0x2f2c24,
     emissiveIntensity: 0.25,
   });
+  bodyMat.onBeforeCompile = (sh) => { sh.vertexShader = sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+    transformed *= smoothstep(0.8, 1.5, distance((modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz, cameraPosition));`); };
   const bodyInst = new THREE.InstancedMesh(bodyGeo, bodyMat, MAX);
   bodyInst.frustumCulled = false;
   bodyInst.castShadow = true;
@@ -566,7 +569,7 @@ export function createNoonMoths({ scene, groundHeight, getSunweight, getPlayer, 
       } else if (m.state === 'dive') {
         _v2.set(pPos.x, faceY, pPos.z).sub(m.pos);
         const dist = _v2.length();
-        if (dist < cfg.contactRadius && player.alive) {
+        if ((dist < cfg.contactRadius || (camera && m.pos.distanceTo(camera.position) < cfg.lensDist)) && player.alive) {
           damagePlayer?.(cfg.contactDamage, m.pos.clone());
           // Scatter away from the player's camera so torn wing shards never fly into the lens
           _v1.set(m.pos.x - pPos.x, 0, m.pos.z - pPos.z);
@@ -597,6 +600,11 @@ export function createNoonMoths({ scene, groundHeight, getSunweight, getPlayer, 
       }
 
       // Orientation toward flight velocity
+      if (camera) { // nothing comes closer to the eye than lensDist
+        _v1.subVectors(m.pos, camera.position); const d = _v1.length();
+        if (d < cfg.lensDist) m.pos.copy(camera.position).addScaledVector(d > 1e-3 ? _v1.divideScalar(d) : _v1.set(0, 0, -1), cfg.lensDist);
+      }
+
       const hSpd = Math.hypot(m.vel.x, m.vel.z);
       if (hSpd > 0.2 && m.state !== 'telegraph') {
         const wantYaw = Math.atan2(m.vel.x, m.vel.z);

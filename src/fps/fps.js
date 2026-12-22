@@ -1,10 +1,15 @@
 import * as THREE from 'three';
 import { FPS_CFG as CFG } from './config.js';
 import { createSound } from './sound.js';
+import { createArms, ARMS_HIP, ARMS_HIP_ROT } from './arms.js';
 import { createFx } from './fx.js';
 import { createHud } from './hud.js';
 import { NOONWIFE } from '../monsters/noonwife.js';
 import { SAINT } from '../monsters/hollowSaint.js';
+import { createQuest } from './quest.js';
+import { createPerf } from './perf.js';
+import { createTitle, createSettingsForm } from './title.js';
+import { readSettings, writeSettings, readSave } from './save.js';
 
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 const ss = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
@@ -20,9 +25,10 @@ export function initFps(o) {
   const vmWeapons = o.vmWeapons;
   const revRoot = vmWeapons.revolver || (() => { if (CFG.active !== 'arcflare') return null; const g = new THREE.Group(); vmHolder.add(g); vmWeapons.revolver = g; return g; })();
   if (!revRoot) return null;
-  let wRoot = revRoot, PROF = CFG.profiles.revolver, ENERGY = false;
+  let wRoot = revRoot, PROF = CFG.profiles.revolver, ENERGY = false, arms = null;
   const mute = Q.has('mute'), snd = createSound(mute), fx = createFx({ scene, heightAt });
-  const S = { loaded: Array(PROF.mag).fill(true), cur: 0, cylDeg: 0, cd: 0, since: 9, reload: null, tonic: 0, started: false, paused: true, dead: false, ended: false, dayT: 0, hp: CFG.hp, noHurt: 0, kills: 0, shots: 0, cap: false, capEnemies: false, kickP: 0, kickV: 0, kickY: 0, smokeT: 0, cylRot: 0, cylTarget: 0, sens: 1, vol: 0.8, king: false, nwT: 0, spT: 2, nwDone: false, nwNext: 0 };
+  const S = { loaded: Array(PROF.mag).fill(true), cur: 0, cylDeg: 0, cd: 0, since: 9, reload: null, tonic: 0, started: false, paused: true, dead: false, ended: false, dayT: 0, hp: CFG.hp, noHurt: 0, kills: 0, shots: 0, cap: false, capEnemies: false, kickP: 0, kickV: 0, kickY: 0, smokeT: 0, cylRot: 0, cylTarget: 0, sens: 1, vol: 0.8, hitStop: 0, title: false, perk: null };
+  const settings = readSettings(); if (Q.has('q')) settings.quality = Q.get('q');
   const ammo = () => S.loaded.filter(Boolean).length;
   state.player.hp = CFG.hp; NOONWIFE.damage = CFG.noonwifeDamage; SAINT.damage = CFG.saintDamage;
   for (const id of ['hint', 'ctl']) document.getElementById(id)?.classList.add('hide');
@@ -42,10 +48,32 @@ export function initFps(o) {
   let worldSun = null, worldMoon = null; const _sz = new THREE.Vector2(), _cc = new THREE.Color(), shadeF = { v: 0 };
   scene.traverse((l) => { if (l.isDirectionalLight) { if (!worldSun) worldSun = l; else if (!worldMoon) worldMoon = l; } });
   const _ld = new THREE.Vector3(), _lq = new THREE.Vector3();
+  // Screen rect (device px, top-left origin) that covers everything in the viewmodel scene. The target only ever grows (in 128 px steps)
+  // until the canvas changes, so recoil and reload motion do not reallocate it. ?vmfull forces the old full-screen pass (pixel comparison).
+  const _vp = new THREE.Vector4(), _vb = new THREE.Vector3(), _vm4 = new THREE.Matrix4(), VMFULL = Q.has('vmfull');
+  let vmW = 0, vmH = 0, vmSW = 0, vmSH = 0, vmFullNow = VMFULL;
+  function vmRect(sw, sh) {
+    let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9, full = vmFullNow;
+    vmCam.aspect = sw / sh; vmCam.clearViewOffset(); vmCam.updateProjectionMatrix(); vmCam.updateMatrixWorld(true); vmScene.updateMatrixWorld(true);
+    const add = () => { _vb.applyMatrix4(vmCam.matrixWorldInverse); if (_vb.z > -vmCam.near) { full = true; return; } _vb.applyMatrix4(vmCam.projectionMatrix); const px = (_vb.x + 1) * 0.5 * sw, py = (1 - _vb.y) * 0.5 * sh; x0 = Math.min(x0, px); x1 = Math.max(x1, px); y0 = Math.min(y0, py); y1 = Math.max(y1, py); };
+    vm.traverseVisible((o) => {
+      if (o.isSprite) { const e = o.matrixWorld.elements, r = 0.75 * Math.max(Math.hypot(e[0], e[1], e[2]), Math.hypot(e[4], e[5], e[6])); if (o.material.opacity <= 0.001) return; for (let i = 0; i < 4; i++) { _vb.set(i & 1 ? r : -r, i & 2 ? r : -r, 0).applyQuaternion(vmCam.quaternion); _vb.x += e[12]; _vb.y += e[13]; _vb.z += e[14]; add(); } return; }
+      if (!o.geometry) return; if (o.isInstancedMesh) { full = true; return; }
+      if (o.isSkinnedMesh) { o.skeleton.update(); const n = o.geometry.attributes.position.count; for (let i = 0; i < n; i += 17) { o.getVertexPosition(i, _vb); _vb.applyMatrix4(o.matrixWorld); add(); } x0 -= 12; y0 -= 12; x1 += 12; y1 += 12; return; } // arms: sampled posed vertices, so the pass stays small
+      if (!o.geometry.boundingBox) o.geometry.computeBoundingBox(); const bb = o.geometry.boundingBox; if (bb.isEmpty()) return;
+      for (let i = 0; i < 8; i++) { _vb.set(i & 1 ? bb.max.x : bb.min.x, i & 2 ? bb.max.y : bb.min.y, i & 4 ? bb.max.z : bb.min.z).applyMatrix4(o.matrixWorld); add(); }
+    });
+    if (full || x1 < x0) { x0 = 0; y0 = 0; x1 = sw; y1 = sh; }
+    x0 = Math.max(0, Math.floor(x0) - 8); y0 = Math.max(0, Math.floor(y0) - 8); x1 = Math.min(sw, Math.ceil(x1) + 8); y1 = Math.min(sh, Math.ceil(y1) + 8);
+    if (sw !== vmSW || sh !== vmSH) { vmSW = sw; vmSH = sh; vmW = vmH = 0; }
+    vmW = Math.min(sw, Math.max(vmW, Math.ceil(Math.max(1, x1 - x0) / 128) * 128)); vmH = Math.min(sh, Math.max(vmH, Math.ceil(Math.max(1, y1 - y0) / 128) * 128));
+    if (vmRT.width !== vmW || vmRT.height !== vmH) vmRT.setSize(vmW, vmH);
+    return { x: Math.max(0, Math.min(x0, sw - vmW)), y: Math.max(0, Math.min(y0, sh - vmH)), w: vmW, h: vmH };
+  }
   function drawViewmodel() {
     if (!vm.visible) return;
     vm.position.copy(camera.position); vm.quaternion.copy(camera.quaternion); vmCam.position.copy(camera.position); vmCam.quaternion.copy(camera.quaternion);
-    renderer.getDrawingBufferSize(_sz); if (vmRT.width !== _sz.x || vmRT.height !== _sz.y) { vmRT.setSize(_sz.x, _sz.y); vmCam.aspect = _sz.x / _sz.y; vmCam.updateProjectionMatrix(); }
+    renderer.getDrawingBufferSize(_sz); const R = vmRect(_sz.x, _sz.y);
     const lightFrom = (L, tgt, k) => { tgt.target.position.copy(camera.position); if (!L) { tgt.intensity = 0; return; } _ld.copy(L.position).sub(L.target.position).normalize(); tgt.position.copy(camera.position).addScaledVector(_ld, 5); tgt.color.copy(L.color); tgt.intensity = L.intensity * k; };
     const camLight = (tgt, x, y, z, intensity) => { _lq.set(x, y, z).normalize().applyQuaternion(camera.quaternion); tgt.target.position.copy(camera.position); tgt.position.copy(camera.position).addScaledVector(_lq, 5); tgt.intensity = intensity; };
     const W = state.sun.weight ?? 0, sh = 1 - 0.78 * shadeF.v;
@@ -55,8 +83,13 @@ export function initFps(o) {
     camLight(vmRim, 0.50, 0.65, -0.65, 0.30 + 0.16 * W);
     vmScene.environment = scene.environment; vmScene.environmentIntensity = (scene.environmentIntensity ?? 1) * CFG.vmEnv * (0.55 + 0.45 * sh);
     const ac = renderer.autoClear, tm = renderer.toneMapping, te = renderer.toneMappingExposure, rt = renderer.getRenderTarget(), ca = renderer.getClearAlpha(); renderer.getClearColor(_cc);
+    vmCam.setViewOffset(_sz.x, _sz.y, R.x, R.y, R.w, R.h);
     renderer.setRenderTarget(vmRT); renderer.setClearColor(0x000000, 0); renderer.autoClear = true; renderer.toneMapping = THREE.NoToneMapping; renderer.render(vmScene, vmCam);
-    renderer.setRenderTarget(null); renderer.autoClear = false; renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = CFG.vmExposure * (0.8 + 0.3 * W); renderer.render(blitScene, blitCam);
+    vmCam.clearViewOffset(); // the muzzle reprojection needs the full-screen projection
+    const pr = renderer.getPixelRatio(); renderer.setRenderTarget(null); renderer.getViewport(_vp);
+    renderer.setViewport((R.x + 0.01) / pr, (_sz.y - R.y - R.h + 0.01) / pr, (R.w + 0.01) / pr, (R.h + 0.01) / pr);
+    renderer.autoClear = false; renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = CFG.vmExposure * (0.8 + 0.3 * W); renderer.render(blitScene, blitCam);
+    renderer.setViewport(_vp);
     renderer.autoClear = ac; renderer.toneMapping = tm; renderer.toneMappingExposure = te; renderer.setRenderTarget(rt); renderer.setClearColor(_cc, ca);
   }
   const muzzle = new THREE.Vector3(0, 0.02, 0.18); let N = {};
@@ -76,15 +109,26 @@ export function initFps(o) {
   const setNode = (k, a) => { const e = N[k]; if (e) e.n.rotation[PROF.axes[k] || 'x'] = e.rest[PROF.axes[k] || 'x'] + a; };
   const emis = (k, f) => { const e = N[k]; if (e?.mats) for (const m of e.mats) m.emissiveIntensity = m.userData.e0 * f; };
 
-  const hud = createHud({ cfg: CFG, sens: S.sens, vol: S.vol,
-    onResume: () => { if (S.dead || S.ended) return; canvas.requestPointerLock?.(); if (S.cap) resume(); },
-    onRestart: () => { location.reload(); }, onSens: (v) => { S.sens = v; window.__fpsSens = v; }, onVol: (v) => { S.vol = v; snd.setVolume(v); } });
+  let quest = null;
+  // settings: shared by the title screen and the pause menu, stored on every change
+  function applySetting(k) {
+    if (k === 'sens' || !k) window.__fpsSens = S.sens = settings.sens;
+    if (k === 'invertY' || !k) window.__fpsInvertY = settings.invertY;
+    if (k === 'fov' || !k) window.__fpsFov = settings.fov;
+    if (k === 'vol' || !k) { S.vol = settings.vol; snd.setVolume(S.vol); quest?.au.volume(S.vol); }
+    if (k === 'quality') o.setQuality?.(settings.quality);
+  }
+  const onSettings = (k, v) => { settings[k] = v; applySetting(k); if (!Q.has('fpsdbg')) writeSettings(settings); };
+  const hud = createHud({ cfg: CFG, form: createSettingsForm(settings, onSettings),
+    onResume: () => { if (S.dead || S.ended) return; lockPointer(); if (S.cap) resume(); },
+    onRetry: () => retry(), onBook: () => { resume(); quest?.openBook(); }, onQuit: () => location.reload(), onStay: () => quest?.stay() });
+  applySetting();
   setupWeapon(revRoot, CFG.profiles.revolver);
   let arcReady = Promise.resolve();
   if (Q.has('energytest')) { setupWeapon(revRoot, CFG.profiles.arcflare); S.loaded = Array(8).fill(true); } // capture: energy-weapon effects on the revolver mesh (no nodes)
   else if (CFG.active === 'arcflare') arcReady = loadArcflare();
   async function loadArcflare() {
-    const P0 = CFG.profiles.arcflare;
+    const P0 = Q.get('gun') !== 'v1' ? { ...CFG.profiles.arcflare, glb: '/assets/weapons/arcflare_fp_v2.glb', json: '/assets/weapons/arcflare_fp_v2.json', whitePanel: { lo: 0.45, hi: 0.8, tint: [0.9, 0.85, 0.9] }, spill: true, triggerPull: -0.31 } : CFG.profiles.arcflare; // v2 is the default; ?gun=v1 = the old model
     try {
       const head = await fetch(P0.glb, { method: 'HEAD' }); if (!head.ok || /text\/html/.test(head.headers.get('content-type') || '')) return;   // not delivered yet: stay on the revolver
       let J = null; try { J = await (await fetch(P0.json)).json(); } catch (e) { /* optional */ }
@@ -96,7 +140,7 @@ export function initFps(o) {
       model.position.set(-c.x, -(box.min.y + (box.max.y - box.min.y) * 0.4), -c.z); wrap.add(model); if (P0.barrel === '-z') wrap.rotation.y = Math.PI;
       wrap.userData.fit = true; wrap.visible = revRoot.visible; revRoot.visible = false; revRoot.parent.add(wrap); vmWeapons.revolver = wrap;
       // materials: white panels -> warm off-white (~0.86, 0.83, 0.81), emissive pink tamed so it blooms without blowing out
-      const WP = CFG.whitePanel;
+      const WP = P0.whitePanel || CFG.whitePanel;
       model.traverse((m) => { if (!m.isMesh) return; m.castShadow = false; m.receiveShadow = false; m.frustumCulled = false;
         m.material = Array.isArray(m.material) ? m.material.map((x) => x.clone()) : m.material.clone();
         for (const mt of [].concat(m.material)) {
@@ -113,18 +157,22 @@ export function initFps(o) {
       VM_POSE.revolver = pose;
       if (J?.muzzle_point) P0.muzzlePoint = J.muzzle_point; if (J?.nodes?.cell?.eject_dir) P0.axes.cellDir = J.nodes.cell.eject_dir;
       model.updateMatrixWorld(true); wrap.userData.model = model;
-      setupWeapon(wrap, P0); S.loaded = Array(P0.mag).fill(true); S.reload = null; hud.setAmmo(ammo(), 0); console.info('[fps] Arcflare GLB active, nodes:', Object.keys(N).join(','));
+      setupWeapon(wrap, P0); S.loaded = Array(P0.mag).fill(true); S.reload = null;
+      if (P0.spill && N.strips?.mats) model.traverse((m) => { if (m.isMesh && m.material.name === 'arcflare_body') { m.material.userData.e0 = m.material.emissiveIntensity; N.strips.mats.push(m.material); } }); // the baked glow spill dims with the strips
+      hud.setAmmo(ammo(), 0); console.info('[fps] Arcflare GLB active, nodes:', Object.keys(N).join(','));
+      if (Q.get('char') !== '1') { try { arms = await createArms({ loader: ld, model, camera, maxAniso: maxA }); if (!qv('vmhip')) pose.hip = ARMS_HIP; if (!qv('vmrot')) pose.hipRot = ARMS_HIP_ROT; } catch (e) { console.warn('[fps] arms unavailable', e?.message || e); } } // the Surveyor's gloves (src/fps/arms.js); ?char=1 = gun alone
     } catch (e) { console.warn('[fps] arcflare load failed, staying on revolver', e); }
   }
   const pause = (p) => { S.paused = p; window.__fpsPaused = p; };
-  const start = () => { if (!S.started) { S.started = true; hud.toast('Dawn. Keep to the shade when the sun is high.', 4); } resume(); };
-  const resume = () => { S.paused = false; window.__fpsPaused = false; hud.overlay(null); };
+  const start = () => { if (quest?.reading || S.title) return; S.started = true; resume(); };
+  const lockPointer = () => { if (!S.cap && document.pointerLockElement !== canvas) canvas.requestPointerLock?.()?.catch?.(() => {}); };
+  const resume = () => { S.paused = false; window.__fpsPaused = false; hud.overlay(null); quest?.au.volume(S.vol); };
   document.addEventListener('pointerlockchange', () => {
     if (document.pointerLockElement === canvas) { snd.unlock(); start(); }
-    else if (S.started && !S.dead && !S.ended) { pause(true); hud.overlay('pause'); }
+    else if (S.started && !S.title && !S.dead && !S.ended && !quest?.reading) { pause(true); hud.overlay('pause'); }
   });
-  const autostart = Q.has('shot') || Q.has('autostart') || Q.has('fpscap') || Q.has('fpsdbg');
-  if (autostart) { S.started = true; resume(); } else { pause(true); hud.overlay('play'); }
+  const autostart = Q.has('shot') || Q.has('autostart') || Q.has('fpscap') || Q.has('fpsdbg') || Q.has('perf');
+  if (autostart) { S.started = true; resume(); } else pause(true);
 
   // --- optional small enemies (src/fps/enemies, built by another helper): loaded via import.meta.glob so a missing folder never breaks the build
   let EN = null; const _rc = new THREE.Raycaster(); const _rayObjs = []; const playerProxy = { pos: new THREE.Vector3(), alive: true };
@@ -136,9 +184,9 @@ export function initFps(o) {
     else if (name === 'mask_shatter' || name === 'mask_headshot') snd.crack();
     else if (name === 'strawling_attack' || name === 'mask_attack') snd.hurt();
   } };
-  if (enGlob['./enemies/index.js']) enReady = enGlob['./enemies/index.js']().then((m) => { EN = m.createEnemies({ scene, camera, groundHeight: heightAt, getSunweight: () => state.sun.weight ?? 0,
+  if (enGlob['./enemies/index.js']) enReady = enGlob['./enemies/index.js']().then((m) => { EN = m.createEnemies({ scene, camera, groundHeight: heightAt, getSunweight: () => quest?.enemySun(state.sun.weight ?? 0) ?? state.sun.weight ?? 0,
     getPlayer: () => { playerProxy.pos.set(P.x, P.y, P.z); playerProxy.alive = !S.dead && (!S.cap || S.capEnemies); return playerProxy; },
-    damagePlayer: (amount, src) => { if (S.dead || S.paused || (S.cap && !S.capEnemies)) return; state.player.hp = Math.max(0, state.player.hp - amount); bus.emit('player:hurt', { amount, source: 'enemy', hp: state.player.hp, from: src && src.isVector3 ? src : null }); },
+    damagePlayer: (amount, src) => { if (S.dead || S.paused || quest?.safe || (quest?.active && quest.state.shade) || (S.cap && !S.capEnemies)) return; amount = Math.max(1, Math.round(amount * CFG.enemyDamage * (quest?.enemyDamage ?? 1))); state.player.hp = Math.max(0, state.player.hp - amount); bus.emit('player:hurt', { amount, source: 'enemy', hp: state.player.hp, from: src && src.isVector3 ? src : null }); },
     sfx: enemySfx }); window.__fpsEnemies = EN; }).catch((e) => console.info('[fps] enemies unavailable', e?.message));
   // --- hitscan
   const _o = new THREE.Vector3(), _d = new THREE.Vector3(), _p = new THREE.Vector3(), _n = new THREE.Vector3();
@@ -148,28 +196,35 @@ export function initFps(o) {
   }
   const saints = () => (getLive()?.cast || []).filter((m) => m.kind === 'hollow_saint' && !m.removing && !m.dead);
   function hitscan() {
-    const live = getLive(); const cp = Math.cos(C.pitch), spread = CFG.spreadHip + (CFG.spreadAds - CFG.spreadHip) * C.aimT;
+    const live = getLive(); const cp = Math.cos(C.pitch), spread = (CFG.spreadHip + (CFG.spreadAds - CFG.spreadHip) * C.aimT) * (S.perk?.aim ?? 1);
     _o.copy(camera.position); _d.set(-Math.sin(C.yaw) * cp, Math.sin(C.pitch), -Math.cos(C.yaw) * cp);
+    if (!C.first) _o.addScaledVector(_d, C.boom); // third person: the ray starts past the Surveyor, not behind him
     if (spread) { const a = rnd(0, 6.283), r = Math.sqrt(Math.random()) * spread; _d.x += Math.cos(a) * r; _d.y += Math.sin(a) * r; _d.z += Math.cos(a + 1) * r * 0.5; _d.normalize(); }
-    const gd = groundHit(_o, _d, CFG.range); const r = live?.mod.raycast(_o, _d, CFG.range);
-    if (EN) { const ts = EN.targets(); if (ts.length) { _rc.set(_o, _d); _rc.far = Math.min(gd, r ? r.distance : Infinity, CFG.range); _rayObjs.length = 0; for (let i = 0; i < ts.length; i++) _rayObjs.push(ts[i].object); const hits = _rc.intersectObjects(_rayObjs, true);
+    const wall = quest?.cover?.raycast(_o, _d, CFG.range) || null, wd = wall ? wall.t : Infinity; // props stop bullets
+    const gd = groundHit(_o, _d, CFG.range); let r = live?.mod.raycast(_o, _d, CFG.range); if (r && r.distance > wd) r = null;
+    if (EN) { const ts = EN.targets(); if (ts.length) { _rc.set(_o, _d); _rc.far = Math.min(gd, wd, r ? r.distance : Infinity, CFG.range); _rayObjs.length = 0; for (let i = 0; i < ts.length; i++) _rayObjs.push(ts[i].object); const hits = _rc.intersectObjects(_rayObjs, true);
       if (hits.length) { const hi = hits[0]; let tg = ts.find((t) => { for (let q = hi.object; q; q = q.parent) if (q === t.object) return true; return false; });
         if (tg) { const isHead = tg.head === true || (tg.head && tg.head.isObject3D && (() => { for (let q = hi.object; q; q = q.parent) if (q === tg.head) return true; return false; })()); return { kind: 'enemy', tg, hit: hi, weak: !!isHead, p: hi.point.clone(), n: _n.copy(_d).negate().clone() }; } } } }
+    if (wall && wd < gd && !(r && r.distance < gd)) return { kind: 'cover', mat: wall.mat, name: wall.name, p: wall.point, n: wall.normal };
     if (r && r.distance < gd) { _p.copy(_o).addScaledVector(_d, r.distance); _n.copy(_d).negate(); return { kind: 'monster', m: r.monster, weak: !!r.weak, p: _p.clone(), n: _n.clone() }; }
     if (gd < CFG.range) { _p.copy(_o).addScaledVector(_d, gd); return { kind: 'ground', p: _p.clone(), n: new THREE.Vector3(0, 1, 0) }; }
     return null;
   }
+  const IMPACT = { stone: [0xcfc9ba, 0xb9b3a4, 'stone'], bone: [0xe6dfcc, 0xe2d9c2, 'stone'], wood: [0xbfae90, 0x8a6a44, 'flesh'], cloth: [0xb9a882, 0x9c8b66, 'flesh'], metal: [0xd8d4c8, 0xffd27a, 'stone'] };
+  const hitStop = (ms) => { if (S.cap) return; S.hitStop = performance.now() + ms; window.__fpsPaused = true; };
   function applyHit(h) {
+    S.lastHit = h ? { kind: h.kind, name: h.name || h.m?.kind || h.tg?.enemy?.kind || '', dist: h.p.distanceTo(camera.position) } : null;
     if (!h) return;
-    if (ENERGY) { fx.spark(h.p, h.n, h.kind === 'ground' ? 14 : 10); if (h.kind === 'ground' || h.m?.kind === 'hollow_saint') fx.scorch(h.p, h.n, h.kind === 'ground' ? 0.35 : 0.22); if (h.kind === 'ground') fx.impactFlash(h.p.clone().addScaledVector(h.n, 0.2), 0xff4fb0); }
-    if (h.kind === 'enemy') { const res = EN.hit(h.tg, h.weak ? 50 : 25, h.p, _d.clone()); fx.spark(h.p, h.n, 8); hud.hitMarker(h.weak || !!res?.killed); snd.marker(h.weak); return; }
+    if (ENERGY) { if (h.kind === 'ground') { fx.spark(h.p, h.n, 6, 0.045); fx.scorch(h.p); } else fx.spark(h.p, h.n, 10); }
+    if (h.kind === 'enemy') { const res = EN.hit(h.tg, h.weak ? 50 : 25, h.p, _d.clone()); if (res?.killed) quest?.onSmallKill(h.p); fx.spark(h.p, h.n, 8); hud.hitMarker(h.weak || !!res?.killed); snd.marker(h.weak); return; }
+    if (h.kind === 'cover') { const [dust, chip, snap] = IMPACT[h.mat] || IMPACT.stone; fx.puff(h.p.clone().addScaledVector(h.n, 0.08), dust, 0.22, 0.9, h.n.clone().multiplyScalar(0.7), 3, 0.5); fx.chipBurst(h.p, h.n, 11, chip, 2.8, 0.9); snd.hit(snap); return; }
     if (h.kind === 'ground') { fx.puff(h.p, 0xc2a878, 0.35, 1.1, new THREE.Vector3(0, 0.5, 0), 3.2, 0.5); fx.chipBurst(h.p, h.n, 9, 0x8a6e45, 2.2, 0.8); return; }
     const m = h.m;
     if (m.kind === 'hollow_saint') {
       m.onHit({ damage: 0.001, weapon: 'revolver', weak: h.weak }); m.fpsPts = (m.fpsPts || 0) + (h.weak ? CFG.damageHeadMul : 1);
       fx.chipBurst(h.p, h.n, h.weak ? 26 : 16, 0xb9b3a4, 3.6, 1); fx.puff(h.p, 0xcfc9ba, 0.3, 0.9, new THREE.Vector3(0, 0.3, 0).addScaledVector(h.n, 0.6), 3, 0.45); fx.impactFlash(h.p.clone().addScaledVector(h.n, 0.15), ENERGY ? 0xff6ac0 : 0xdfe8ff);
-      hud.hitMarker(h.weak); snd.hit('stone'); snd.marker(h.weak); if (ENERGY) h.p.y += 0;
-      if (m.fpsPts >= CFG.shatterPoints) { const n = fx.shatter(m.group, h.p); m.onHit({ damage: 1e9, weapon: 'revolver' }); if (m.group) m.group.visible = false; S.kills++; snd.crack(); fx.puff(h.p, 0xcfc9ba, 1.6, 1.8, new THREE.Vector3(0, 0.6, 0), 3.5, 0.55); return n; }
+      hud.hitMarker(h.weak); snd.hit('stone'); snd.marker(h.weak); if (h.weak) { fx.spark(h.p, h.n, 14, 0.11); snd.ring(); } hitStop(h.weak ? 70 : 35);
+      if (m.fpsPts >= CFG.shatterPoints) { const n = fx.shatter(m.group, h.p); m.onHit({ damage: 1e9, weapon: 'revolver' }); if (m.group) m.group.visible = false; S.kills++; snd.crack(); hitStop(h.weak ? 130 : 90); S.kickV += h.weak ? 1.6 : 1.0; hud.killMarker(h.weak); quest?.onShatter(h.p, h.weak); fx.puff(h.p, 0xcfc9ba, 1.6, 1.8, new THREE.Vector3(0, 0.6, 0), 3.5, 0.55); return n; }
     } else if (m.kind === 'noonwife') {
       m.fpsStagger = CFG.noonwifeStagger; m.fpsT = 0; m.fpsLock = m.pos.clone(); m.attackCd = Math.max(m.attackCd || 0, CFG.noonwifeStagger + 0.5);
       if (m.state === 'attack') { m.attackPhase = null; m.setState?.('recover'); }
@@ -186,13 +241,13 @@ export function initFps(o) {
   }
   const _mw = new THREE.Vector3();
   function fire() {
-    if (!S.started || S.paused || S.dead || S.ended || !C.first || S.cd > 0) return false;
+    if (!S.started || S.paused || S.dead || S.ended || S.cd > 0) return false;
     if (S.reload) { if (ammo() < 1) return false; cancelReload(); }
     if (ammo() < 1) { S.cd = 0.3; ENERGY ? snd.fizzle() : snd.dry(); return false; }
     let s = S.cur; for (let i = 0; i < PROF.mag && !S.loaded[s]; i++) s = (s + 1) % PROF.mag; S.loaded[s] = false; S.cur = (s + 1) % PROF.mag; if (!ENERGY) { S.cylDeg -= 60; S.cylTarget += Math.PI / 3; } S.pulse = 1;
     S.cd = CFG.fireInterval; S.since = 0; S.shots++; S.cocked = false; vmS.recoil = 1; ENERGY ? snd.zap() : snd.shot(); S.charmKick = 1;
-    const ads = C.aimT; S.kickV += (1.8 - 0.6 * ads); S.kickY += rnd(-0.004, 0.004);
-    fx.muzzleFlash(); S.smokeT = 0.9; muzzleWorld(_mw); fx.setFlashLightPos(_mw);
+    const ads = C.aimT; S.kickV += (1.8 - 0.6 * ads) * (0.4 + 0.6 * (S.perk?.aim ?? 1)); S.kickY += rnd(-0.004, 0.004);
+    fx.muzzleFlash(); S.smokeT = C.first ? 0.9 : 0; muzzleWorld(_mw); if (!C.first) _mw.set(P.x + Math.cos(C.yaw) * 0.25 - Math.sin(C.yaw) * 0.5, P.y + 1.3, P.z - Math.sin(C.yaw) * 0.25 - Math.cos(C.yaw) * 0.5); fx.setFlashLightPos(_mw);
     for (let i = 0; i < (ENERGY ? 1 : 3); i++) fx.puff(_mw, ENERGY ? 0xffc8e8 : 0xd9d6d0, 0.08 + i * 0.03, 1.6 + i * 0.3, new THREE.Vector3(rnd(-0.1, 0.1), 0.25, rnd(-0.1, 0.1)).add(_d.set(-Math.sin(C.yaw), 0, -Math.cos(C.yaw)).multiplyScalar(0.5)), 5, 0.35);
     const hs = hitscan(); if (ENERGY) { _d.set(-Math.sin(C.yaw) * Math.cos(C.pitch), Math.sin(C.pitch), -Math.cos(C.yaw) * Math.cos(C.pitch)); fx.bolt(_mw, hs ? hs.p : _mw.clone().addScaledVector(_d, 90)); }
     applyHit(hs); hud.setAmmo(ammo(), S.cylDeg); hud.fire?.();
@@ -207,7 +262,7 @@ export function initFps(o) {
   function cancelReload() { if (S.reload) { S.reload.t = Math.max(S.reload.t, S.reload.end - 0.25); S.reload.cancel = true; S.reload.closed = true; S.reload.t = S.reload.end - 0.25; } }
   const reloadEnv = () => { const r = S.reload; if (!r) return 0; return ss(0, 0.4, r.t) * (1 - ss(r.end - 0.3, r.end, r.t)); };
   function stepReload(dt) {
-    const r = S.reload; if (!r) return; r.t += dt;
+    const r = S.reload; if (!r) return; r.t += dt * (S.perk?.reload ?? 1);
     if (r.kind === 'cell') { if (r.t > 0.3 && !r.ejected) { r.ejected = true; S.loaded.fill(false); snd.cellOut(); hud.setAmmo(0, 0); } if (r.t > 1.15 && !r.opened) { r.opened = true; S.loaded.fill(true); snd.cellIn(); hud.setAmmo(ammo(), 0); } if (r.t >= r.end) S.reload = null; return; }
     if (r.t > 0.4 && !r.opened) { r.opened = true; snd.gate(true); }
     if (r.t > 0.55 && !r.ejected) { r.ejected = true; snd.eject(); }
@@ -222,32 +277,21 @@ export function initFps(o) {
     return { y, spin: t > 0.62 && t < 0.92 ? (t - 0.62) * 3.0 : 0, vis: !(t >= 0.92 && t < 0.95), alpha, power: t < 0.3 ? 1 : t < 1.15 ? Math.max(0.04, 1 - ss(0.3, 0.7, t)) : ss(1.15, 1.7, t) }; };
   const gateOpen = () => { const r = S.reload; return r ? ss(0.35, 0.5, r.t) * (r.cancel ? 0 : 1 - ss(r.tClose, r.tClose + 0.15, r.t)) : 0; };
 
-  // --- day loop
-  const hourNow = () => CFG.hourStart + (S.dayT / (+Q.get('daylen') || CFG.dayLen)) * (CFG.hourEnd - CFG.hourStart);
+  // --- damage, death, the end
   bus.on('player:hurt', (e) => {
     if (S.dead) return; S.noHurt = 0;
     let src = e?.from; if (!src) { let bd = 1e9; for (const m of (getLive()?.cast || [])) { if (m.removing || !m.pos || (m.kind !== 'hollow_saint' && m.kind !== 'noonwife')) continue; const d = Math.hypot(m.pos.x - P.x, m.pos.z - P.z); if (d < bd && d < 9) { bd = d; src = m.pos; } } }
     let ang = null; if (src) { const dx = src.x - P.x, dz = src.z - P.z; ang = Math.atan2(dx * Math.cos(C.yaw) - dz * Math.sin(C.yaw), -dx * Math.sin(C.yaw) - dz * Math.cos(C.yaw)); }
-    hud.hurt(clamp((e?.amount || 25) / 65, 0.25, 1), ang); (e?.source === 'noonwife' ? snd.hurt : snd.grab)();
+    hud.hurt(clamp((e?.amount || 25) / 65, 0.25, 1), ang); if (!o.audio?.unlocked) (e?.source === 'noonwife' ? snd.hurt : snd.grab)(); // (src/audio plays its own hurt once unlocked)
     if (state.player.hp <= 0) die();
   });
-  function die() { S.dead = true; pause(true); hud.overlay('dead'); document.exitPointerLock?.(); }
-  function endGame() { S.ended = true; pause(true); hud.overlay('end'); snd.chime(); document.exitPointerLock?.(); }
-  const toLive = (kind, dx, dz, opts, abs) => { const L = getLive(); if (!L) return null; return L.spawn(kind, abs ? dx : P.x + dx, abs ? dz : P.z + dz, opts, false); };
+  function die() { S.dead = true; pause(true); hud.clear?.(); hud.overlay('dead'); document.exitPointerLock?.(); }
+  function endGame(html) { S.ended = true; pause(true); hud.clear?.(); if (html) hud.setEnd(html); hud.overlay('end'); snd.chime(); document.exitPointerLock?.(); }
+  const uncard = () => { S.ended = false; hud.overlay(null); };
+  const toLive = (kind, dx, dz, opts) => { const L = getLive(); if (!L) return null; return L.spawn(kind, P.x + dx, P.z + dz, opts, false); };
   function director(dt) {
-    const L = getLive(); if (!L) return; const W = state.sun.weight ?? 0, h = state.time.hour;
+    const L = getLive(); if (!L) return;
     if (!L.gameMode) { L.gameMode = true; for (const m of [L.saint, L.saint2, L.king, L.noonwife]) if (m) L.mod.despawn(m, 'game'); }
-    // Hollow Saints: count ramps with the sun, spawned behind the player (they move only while unseen, by design)
-    S.spT -= dt; const alive = saints();
-    for (const m of alive) if (m.dist > 140 && !m.frozenSeen) L.mod.despawn(m, 'streamed');
-    const target = W < 0.12 || h > 19.2 ? 0 : Math.round(1 + 7 * Math.pow(W, 0.9));
-    if (!S.cap && S.spT <= 0 && alive.length < target) { S.spT = 2.2; const a = C.yaw + Math.PI + rnd(-1.5, 1.5), r = rnd(34, 55); const m = toLive('hollow_saint', -Math.sin(a) * r, -Math.cos(a) * r, { state: 'approach', persistent: true, yaw: rnd(0, 6.28) }); }
-    // Noonwife: one window around true noon; bullets only stagger her
-    const inNoon = h >= CFG.noonHour[0] && h <= CFG.noonHour[1];
-    const nw = L.noonwife && !L.noonwife.removing ? L.noonwife : null;
-    if (!S.cap && inNoon && !nw && W > 0.75 && (S.nwNext -= dt) <= 0) { S.nwNext = 15; const a = C.yaw + rnd(-0.8, 0.8) + Math.PI * (Math.random() < 0.5 ? 0 : 1); L.noonwife = toLive('noonwife', -Math.sin(a) * 55, -Math.cos(a) * 55, { state: 'hunt', omenDur: 0, persistent: true }); if (L.noonwife && !S.nwWarned) { S.nwWarned = true; hud.toast('Noon. She is walking the wheat. Find shade.', 5); } }
-    if (h > CFG.noonHour[1] + 0.3 && nw) L.mod.despawn(nw, 'noon-over');
-    if (!S.cap && h >= CFG.kingHour && !S.king) { S.king = true; L.king = L.spawn('king_in_yellow', KING.x, KING.z, { mode: 'glimpse', ttl: 1e9 }, false); hud.toast('Dusk. Someone stands on the ridge.', 5); }
     // stagger (noonwife): impulse back, lean, no attacks
     for (const m of L.cast) { if (m.kind !== 'noonwife' || !(m.fpsStagger > 0) || m.removing) continue;
       m.fpsStagger -= dt; m.fpsT += dt; const away = _d.set(m.pos.x - P.x, 0, m.pos.z - P.z).normalize(); const sp = 7 * Math.exp(-m.fpsT * 3.2);
@@ -258,28 +302,29 @@ export function initFps(o) {
   let tN = 0, wasGrounded = true, minAirVy = 0, landY = 0, landV = 0; const tNow = () => tN;
   function update(dt) {
     const L = getLive();
+    if (S.hitStop && performance.now() > S.hitStop) { S.hitStop = 0; if (!S.paused) window.__fpsPaused = false; }
     if (!S.paused && S.started && !S.dead && !S.ended) {
-      if (!S.cap) { S.dayT += dt; setHour(hourNow()); }
       if (L) director(dt);
+      quest?.update(dt);
       S.cd = Math.max(0, S.cd - dt); S.tonic = Math.max(0, (S.tonic || 0) - dt); if (S.autoReload > 0 && (S.autoReload -= dt) <= 0) { S.autoReload = 0; reload(); } S.since += dt; S.noHurt += dt; stepReload(dt);
       const fc = L?.mod.fc; const shade = fc ? (fc.pShade || fc.pExposure < 0.2) : false; shadeF.v += ((shade ? 1 : 0) - shadeF.v) * (1 - Math.exp(-3 * dt));
       if (shade && S.noHurt > CFG.regenDelay && state.player.hp < CFG.hp) state.player.hp = Math.min(CFG.hp, state.player.hp + CFG.regenShade * dt);
       if (state.player.hp <= 0) die();
-      if (!S.cap && hourNow() >= CFG.hourEnd) endGame();
       // re-cock click after the hammer falls
       if (!S.cocked && S.since > 0.16) { S.cocked = true; if (!ENERGY) snd.cock(); else snd.whine(true, 0.25); }
       // spring camera kick + landing dip
-      S.kickV += (-180 * S.kickP - 26.8 * S.kickV) * dt; S.kickP += S.kickV * dt; S.kickY *= Math.exp(-8 * dt);
+      for (let i = Math.ceil(dt / 0.016); i > 0; i--) { const h = dt / Math.ceil(dt / 0.016); S.kickV += (-180 * S.kickP - 26.8 * S.kickV) * h; S.kickP += S.kickV * h; } S.kickY *= Math.exp(-8 * dt); // substepped: one 0.1 s hitch would blow the spring up
       if (dt > 0) {
         if (!P.grounded) minAirVy = Math.min(minAirVy, P.vy || 0);
         else if (!wasGrounded) { landV -= 0.24 * clamp(-minAirVy / 8.5, 0.3, 1); minAirVy = 0; }
         wasGrounded = !!P.grounded;
-        landV += (-165 * landY - 19 * landV) * dt; landY = clamp(landY + landV * dt, -0.045, 0.025);
+        for (let i = Math.ceil(dt / 0.016); i > 0; i--) { const h = dt / Math.ceil(dt / 0.016); landV += (-165 * landY - 19 * landV) * h; landY = clamp(landY + landV * h, -0.045, 0.025); }
       }
       S.cylRot += (S.cylTarget - S.cylRot) * (1 - Math.exp(-22 * dt));
       if (S.smokeT > 0) { S.smokeT -= dt; if (((S.smokeT * 12) | 0) !== (((S.smokeT + dt) * 12) | 0)) { muzzleWorld(_mw); fx.puff(_mw, 0xcfcdc8, 0.07, 1.4, new THREE.Vector3(rnd(-0.05, 0.05), 0.35, rnd(-0.05, 0.05)), 4.5, 0.22); } }
     }
     fx.update(dt); tN += dt; if (EN && !S.paused) EN.update(dt);
+    if (S.title) { vm.visible = false; C.yaw = titleYaw + 0.07 * Math.sin(tN * 0.09); } // the slow look across the dawn steppe
     // --- apply to the camera + viewmodel (after demo.stepCamera)
     camera.rotation.x += S.kickP; camera.rotation.y += S.kickY;
     const ads = C.aimT, re = reloadEnv(), f = S.since;
@@ -328,9 +373,10 @@ export function initFps(o) {
         const hd = 0.9, hamm = f < 0.05 ? -hd * (1 - f / 0.05) : f < 0.15 ? 0 : f < 0.32 ? -hd * ss(0.15, 0.32, f) : -hd; setNode('hammer', S.reload && gateOpen() > 0.5 ? -hd : hamm);
         setNode('trigger', PROF.triggerPull * (f < 0.04 ? f / 0.04 : 1 - ss(0.08, 0.25, f))); setNode('cylinder', S.cylRot); setNode('gate', PROF.gateOpen * gateOpen());
       }
+      arms?.update(dt, { S, P, C, ads, cooldown: CFG.tonicCooldown, cell: N.cell, trigger: N.trigger ? (N.trigger.n.rotation.x - N.trigger.rest.x) / PROF.triggerPull : 0 });
       muzzleWorld(_mw); fx.setFlashLightPos(_mw);
     }
-    hud.setHp(state.player.hp); hud.setTonic(S.tonic, CFG.tonicCooldown, state.player.hp);
+    hud.setHp(state.player.hp); hud.setTonic(S.tonic, CFG.tonicCooldown, state.player.hp, quest?.tonics);
     hud.setSun(state.sun.weight ?? 0, fmtClock(state.time.hour), !!(L?.noonwife && !L.noonwife.removing));
     hud.showAim(ads > 0.5); hud.setAmmo(ammo(), S.cylDeg); hud.tick(dt);
   }
@@ -344,6 +390,7 @@ export function initFps(o) {
   function capture0(name, step) {
     const alias = { endcard: 'end', saintshatter: 'saintshatter', maskshatter: 'maskshat' };
     name = alias[name] || name;
+    if (quest && (name === 'questrun' || name.startsWith('q_'))) { S.cap = false; quest.capture(name, step); return; }
     S.cap = true; S.capEnemies = ENEMY_CAPS.has(name); S.started = true; resume(); const L = getLive(); if (L) L.gameMode = true; state.player.hp = 1e6;
     if (L) for (const m of [L.saint, L.saint2, L.king, L.noonwife]) if (m) L.mod.despawn(m, 'cap');
     const run = (sec) => { for (let i = 0; i < Math.round(sec * 60); i++) step(1 / 60); };
@@ -399,19 +446,49 @@ export function initFps(o) {
     update(0); pause(true);
   }
   function reset() { S.tonic = 0; S.autoReload = 0; landY = landV = minAirVy = 0; wasGrounded = true;
-    EN?.reset();
+    EN?.reset(); fx.reset(); S.hitStop = 0; S.kickP = S.kickV = S.kickY = 0; S.smokeT = 0;
     S.loaded.fill(true); S.cur = 0; S.cd = 0; S.since = 9; S.reload = null;
-    S.dead = false; S.ended = false; S.dayT = 0; S.noHurt = 0; S.kills = 0; S.shots = 0;
+    S.dead = false; S.ended = false; S.noHurt = 0; S.kills = 0; S.shots = 0;
     state.player.hp = CFG.hp;
-    hud.snapHp?.(CFG.hp); hud.setTonic?.(0, CFG.tonicCooldown, CFG.hp); hud.setAmmo(ammo(), 0); hud.overlay(null);
+    hud.snapHp?.(CFG.hp); hud.setTonic?.(0, CFG.tonicCooldown, CFG.hp, quest?.tonics); hud.setAmmo(ammo(), 0); hud.clear?.(); hud.overlay(null);
   }
-  // Field tonic (Q): heals CFG.tonicHeal, unlimited uses, CFG.tonicCooldown seconds between uses
+  /** Death and the pause menu both go back to the last checkpoint. No page reload. */
+  function retry() {
+    if (!quest?.active) { location.reload(); return; }
+    reset(); quest.retry(); resume(); lockPointer();
+  }
+  // --- title screen: the live dawn steppe behind the field-book menu
+  let title = null, titleYaw = 0;
+  const showHud = (on) => { hud.el.style.display = on ? '' : 'none'; if (quest) quest.ui.el.style.display = on ? '' : 'none'; };
+  function showTitle(save = readSave()) {
+    title ||= createTitle({ settings, onSettings, onContinue: (sv) => startGame(sv), onNew: () => startGame(null) });
+    reset(); S.title = true; window.__fpsTitle = true; S.started = false; S.paused = true; window.__fpsPaused = false; showHud(false);
+    quest.title(); titleYaw = C.yaw; title.show(save);
+  }
+  function startGame(save) {
+    title?.hide(); S.title = false; window.__fpsTitle = false; showHud(true); reset();
+    if (save) quest.continueGame(save); else quest.newGame();
+    S.started = true; snd.unlock(); resume(); lockPointer();
+    if (!save) hud.toast('Dawn. A field book lies by the fire ring.', 4);
+  }
+  // Field tonic (Q): heals CFG.tonicHeal; 3 charges (refilled at camp, sometimes dropped by broken Saints). ?testtonic = unlimited.
   function tonic() {
     if (!S.started || S.dead || S.ended || S.paused) return;
     if ((S.tonic || 0) > 0) return;
+    if (quest?.active && !quest.canTonic()) { hud.toast('No tonic left. The camp has more.', 2); return; }
     if (state.player.hp >= CFG.hp) { hud.toast('Vigour already full', 1.2); return; }
-    state.player.hp = Math.min(CFG.hp, state.player.hp + CFG.tonicHeal); S.tonic = CFG.tonicCooldown;
+    state.player.hp = Math.min(CFG.hp, state.player.hp + CFG.tonicHeal); S.tonic = CFG.tonicCooldown; if (quest?.active) quest.useTonic();
     hud.heal?.(); snd.tonic?.();
   }
-  return { S, fire, reload, tonic, reset, update, capture, drawViewmodel, hud, fx, snd, nodes: N, muzzle, get paused() { return S.paused; } };
+  // --- quest (src/fps/quest.js). Plain ?shot / ?view / ?cam captures of the showcase keep their own pose and hour: the quest stays off there.
+  quest = createQuest({ ...o, state, hud, fx, snd, S, cfg: CFG, ctl: { pause, resume, lock: lockPointer, end: endGame, uncard, fire, tonic: () => tonic(), enemies: () => EN, showTitle: (sv) => showTitle(sv), startGame: (sv) => startGame(sv), title: () => title, hudOn: showHud } });
+  const plain = !['shot', 'view', 'cam', 'bx', 'fpscap', 'fpsdbg'].some((k) => Q.has(k));
+  if (Q.get('fpsdbg') === 'q_boot' || (plain && Q.has('autostart'))) queueMicrotask(() => quest.begin());
+  const ready = Promise.all([enReady, arcReady]).then(() => EN?.ready).then(() => { if (!autostart) showTitle(); });
+  const api = { camera, gl: renderer.getContext(), ready, vmFull: (on) => { vmFullNow = on || VMFULL; vmW = vmH = 0; }, S, fire, reload, tonic, reset, update, capture, drawViewmodel, hud, fx, snd, quest, interact: () => quest.interact(), nodes: N, muzzle, get paused() { return S.paused; } };
+  if (Q.has('perf')) Promise.all([enReady, arcReady]).then(() => EN?.ready).then(() => createPerf({ api, quest, EN, getLive, fx, Q, start: () => {
+    // a live (not frozen) quest scene: the Yellow Sign reading, in wheat, monsters and small enemies active
+    quest.begin(); quest.jump('sign'); quest.place(quest.SIGN.x + 3.5, quest.SIGN.z + 1, quest.SIGN, -0.1); S.cap = false; S.started = true; resume(); state.player.hp = 1e6;
+  } }));
+  return api;
 }

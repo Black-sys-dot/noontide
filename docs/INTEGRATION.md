@@ -118,3 +118,24 @@ Perf (Intel iGPU pane, low tier, 1080p-ish pane; relative only): 309 calls / 1.1
 - `src/fps/fps.js`: removed tonic cooldown/heal toasts (keeping `'Vigour already full'`), wired `hud.heal()`, `snd.tonic()`, `hud.fire()`, `hud.setTonic()`, and Noonwife active flag into `hud.setSun()`; removed `hud.toast('Shattered', 1.4)` on Saint shatter while keeping dust/chunks; added subtle viewmodel idle breathing, speed/sprint-synced bob, and grounded landing dip (`landY`/`landV`) on top of `vmHolder` without modifying `config.js` pose numbers; added `?fpsdbg=tonic` and `?fpsdbg=lowhp` capture states and made `saintshatter` reliably reach `shatterPoints`.
 - `src/fps/sound.js`: added soft WebAudio `tonic()` chime respecting `?mute`.
 - Verified: 3 rounds of `shot.mjs` (`hip`, `tonic`, `lowhp`, `flash`, `saintshatter`, `hurt` at `--t 12`), `npm run build`, and `node src/fps/enemies/enemies.test.mjs`.
+
+## FPS quest v2 (src/fps/quest*.js, cover.js)
+
+Stages: journal -> gnomon -> cache -> cipher -> noon -> sign -> ridge -> dusk -> end. E interacts; A/D turn the cipher ring. Death returns to the last checkpoint; no page reload. After `end` come night, free days and summaries (see the base-game section).
+
+- `quest-core.js` pure logic (stage machine, per-stage clock, cache from the real sun shadow, cipher, shade spot). `quest.js` director. `quest-ui.js` HUD and pages. `quest-audio.js` wiring to src/audio. `cover.js` per-prop BVH: blocks shots, decides shade. `quest-sim.js` scripted playthrough and captures.
+- Quest is off in `?shot/view/cam/bx/fpscap/fpsdbg` URLs. The cheat keys (digits, F, T, H, brackets) need `?dev`; `?debug` is only the fps read-out.
+- The quest overrides monster tuning at runtime (NOONWIFE, SAINT, KING holdByTier) and patches `env.exposureAt` so quest shade protects the player.
+- URL: `?testtonic` unlimited tonic; `?fpsdbg=questrun&part=1|2|3` (walkthrough, noon to end card, death/checkpoint/new game; parts 4-6 below); `?fpsdbg=q_boot|q_journal|q_read|q_gnomon|q_stone|q_cache|q_cairn|q_cipher|q_cipher_solved|q_noon_dread|q_noon_hunt|q_noon_shade|q_skull|q_sign|q_saint|q_ridge|q_dusk|q_end|q_dead`.
+- Tests: `node src/fps/quest.test.mjs`.
+- Also: `?fpsdbg=q_straw|q_cover` (enemy distances and readability; shots stopped by a tree and the monolith), `?perf` (frame-time and CPU phases, see the header of `src/fps/perf.js`), `?vmfull` (old full-screen gun pass, for pixel comparison).
+- `initFps` accepts optional `occluders: [{x, z, y, r, h, kind:'tree'|'rock', crownR?, crownY?}]` (y = base, crownY = crown centre, both world space): cylinders stop shots and shade, crowns only shade.
+
+## FPS base game: title, saves, days, survey (src/fps)
+- `chapters.js` is the list of stages and days (hour, clock, Saint count, small-enemy sun, goal line, the event that moves on). Adding a chapter: add an entry to `STORY` (order is the story order) or `LATER` (needs `next`), and emit its `on` event from `quest.js`. `dayRules(day)` holds the capped per-day scaling.
+- `quest.js` runs the chapters; `quest-core.js` stays pure. `survey.js`: 8 landmarks (hold E), 10 hidden caches with the Rules of the Light, rewards at 25/50/75/100%.
+- `save.js`: versioned `localStorage` (`noontide.fps.save`, `noontide.fps.settings`); anything unreadable counts as no save. Capture and perf runs do not save.
+- `title.js`: title screen and the settings form shared with pause.
+- Hollow Saints now follow GDD 7.2: they move while the player is lit and freeze in shade (`src/monsters/hollowSaint.js`).
+- Verification: `node src/fps/quest.test.mjs`; `?fpsdbg=questrun&part=1..6` (`&mortal` adds a simple fighting bot that can die); `?fpsdbg=q_title|q_settings|q_book|q_night|q_sleep|q_day2|q_survey|q_spot|q_rule|q_summary|q_pause|q_scorch`.
+

@@ -13,7 +13,7 @@ export const FPS_CFG = {
   dayLen: 480, hourStart: 5.0, hourEnd: 19.5,   // compressed day (seconds, hours)
   kingHour: 18.6, noonHour: [11.4, 12.9],
   hp: 100, regenShade: 5, regenDelay: 3, tonicHeal: 35, tonicCooldown: 5, autoReload: true, showCharm: false, // Q = field tonic (test build: unlimited, 5 s cooldown)
-  saintDamage: 25, noonwifeDamage: 35, noonwifeStagger: 2,
+  saintDamage: 15, noonwifeDamage: 30, noonwifeStagger: 2, enemyDamage: 0.5, // enemyDamage scales moth / strawling / mask hits
   profiles: {
     arcflare: {
       label: 'Arcflare Pistol', kind: 'cell', mag: 8, reload: 1.8, glb: '/assets/weapons/arcflare_fp.glb', json: '/assets/weapons/arcflare_fp.json',

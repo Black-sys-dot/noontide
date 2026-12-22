@@ -43,6 +43,7 @@ export function createSound(mute) {
     grab() { if (!ensure()) return; const t = ac.currentTime; tone(t, 0.5, 70, 35, 0.9); noise(t, 0.45, 600, 100, 0.7, 'lowpass'); },
     hurt() { if (!ensure()) return; const t = ac.currentTime; tone(t, 0.3, 160, 60, 0.5); },
     marker(head) { if (!ensure()) return; const t = ac.currentTime; tone(t, 0.07, head ? 1500 : 1000, head ? 1800 : 800, head ? 0.25 : 0.14, 'triangle'); },
+    ring() { if (!ensure()) return; const t = ac.currentTime; tone(t, 0.55, 1568, 1550, 0.14, 'sine'); tone(t + 0.01, 0.4, 2349, 2330, 0.08, 'triangle'); },   // eye hit
     tonic() { if (!ensure()) return; const t = ac.currentTime; tone(t, 0.35, 523.25, 523.25, 0.08, 'sine'); tone(t + 0.08, 0.45, 659.25, 659.25, 0.08, 'sine'); tone(t + 0.16, 0.65, 783.99, 783.99, 0.07, 'triangle'); },
     chime() { if (!ensure()) return; const t = ac.currentTime; for (const [i, f] of [440, 554, 659].entries()) tone(t + i * 0.25, 1.6, f, f, 0.12); },
   };

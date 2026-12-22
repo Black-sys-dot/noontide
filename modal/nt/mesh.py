@@ -4,7 +4,7 @@ import sys
 import time
 import types
 
-from .common import VOLS, Timer, app, gpu_cost, jread, jwrite, mesh_image, out_vol
+from .common import REF_K, VOLS, Timer, active_ref, app, gpu_cost, jread, jwrite, mesh_image, out_vol, ref_sha
 
 GPU = "L40S"
 
@@ -20,6 +20,12 @@ def _shim_tv():
 
 def _chosen_rgba(aid):
     d = f"/out/{aid}/concept"
+    ref = active_ref(d)
+    if ref:
+        rgba = f"{d}/rgba_v{REF_K}.png"
+        if not ref["transparent"] and jread(f"{d}/matte_ref.json", {}).get("sha") != ref["sha"]:
+            raise RuntimeError("matte has not been run for this reference image (run the matte stage first)")
+        return rgba, REF_K
     pick = jread(f"{d}/pick.json") or jread(f"{d}/pick_auto.json") or {"k": 0}
     return f"{d}/rgba_v{pick['k']}.png", pick["k"]
 
@@ -49,11 +55,13 @@ def mesh_batch(jobs: list, force: bool = False, texture: bool = True, view_res: 
         paint = Hunyuan3DPaintPipeline(cfg)
     load_s = tm.lap()
     results = {}
+    out_vol.reload()
     for j in jobs:
       aid = j["id"]
       try:
         d = f"/out/{aid}/mesh"
-        if not force and os.path.exists(f"{d}/done.json"):
+        sha = ref_sha(f"/out/{aid}/concept")   # a new/removed reference makes the cached mesh stale
+        if not force and os.path.exists(f"{d}/done.json") and jread(f"{d}/done.json").get("ref_sha") == sha:
             results[aid] = {"skipped": True, "seconds": 0}
             continue
         os.makedirs(d, exist_ok=True)
@@ -77,6 +85,7 @@ def mesh_batch(jobs: list, force: bool = False, texture: bool = True, view_res: 
                 "paint_s": tex_s, "files": sorted(os.listdir(d)), "shape_model": "tencent/Hunyuan3D-2.1 (DiT)",
                 "paint_model": "tencent/Hunyuan3D-2.1 (PaintPBR)"}
         info["seconds"] = shape_s + tex_s
+        info["ref_sha"] = sha
         jwrite(f"{d}/done.json", info)
         out_vol.commit()  # per-asset commit
         results[aid] = info

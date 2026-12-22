@@ -160,13 +160,16 @@ void main(){
       lt += ls * 1.0; ls *= 2.1;
     }
     od += cloudDensity(p + uLightDir * 1500.0, 0, hh) * 1100.0 * uCloud0.w;
+    // grazing / sunken sun: the light ray crosses the whole deck, which left a black core inside a bright rim. Thin it so the body stays filled
+    float lowSun = 1.0 - smoothstep(0.0, 0.3, uLightDir.y);
+    od *= 1.0 - 0.75 * lowSun;
     // multiple scattering approximation: octaves with attenuated extinction/phase/energy
     float a = 1.0, b = 1.0, c = 1.0; float sunE = 0.0;
     for (int n = 0; n < 4; n++) { sunE += b * phaseDual(mu, c) * exp(-od * a); a *= 0.5; b *= 0.5; c *= 0.5; }
     sunE *= 0.56;
     float powder = 1.0 - exp(-d * 5.0);
-    sunE *= mix(1.0, powder, powderK);
-    vec3 amb = mix(uAmbBot, uAmbTop, smoothstep(0.0, 1.0, hn)) * mix(0.45, 1.0, T);
+    sunE *= mix(1.0, powder, powderK * (1.0 - lowSun)) * (1.0 - 0.35 * lowSun);
+    vec3 amb = mix(uAmbBot, uAmbTop, smoothstep(0.0, 1.0, hn)) * mix(mix(0.45, 0.9, lowSun), 1.0, T) * (1.0 + 0.3 * lowSun);
     vec3 S = uSunRad * sunE + amb;
     // godcloud inner glow: cold cyan-white pulse in the dense core, no lightning
     if (uGodA[0].w + uGodA[1].w + uGodA[2].w > 0.001) {

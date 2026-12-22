@@ -19,9 +19,9 @@ function buildStrawBundleGeometry() {
     return seed / 4294967296;
   };
 
-  const cRoot = new THREE.Color(0x634f24);
-  const cMid = new THREE.Color(0xc29b45);
-  const cTip = new THREE.Color(0xe1cf90);
+  const cRoot = new THREE.Color(0x140c05);
+  const cMid = new THREE.Color(0x36200c);
+  const cTip = new THREE.Color(0x6e4a20);
   const cTmp = new THREE.Color();
 
   const STRANDS = 34;
@@ -85,9 +85,9 @@ function buildStrawBundleGeometry() {
     const a = (i / bandSegs) * TAU;
     const nx = Math.cos(a);
     const nz = Math.sin(a);
-    for (const dy of [-0.012, 0.012]) {
+    for (const dy of [-0.028, 0.028]) {
       pos.push(nx * bandR, bandY + dy, nz * bandR);
-      col.push(cRoot.r * 0.8, cRoot.g * 0.8, cRoot.b * 0.8);
+      col.push(0.2, 0.012, 0.008); // oxblood binding cord
       nrm.push(nx, 0, nz);
     }
   }
@@ -169,8 +169,8 @@ export function createStrawlings({ scene, groundHeight, getSunweight, getPlayer,
   scene.add(root);
 
   const bundleGeo = buildStrawBundleGeometry();
-  const eyeGeo = new THREE.SphereGeometry(0.017, 8, 6);
-  const eyeMat = new THREE.MeshStandardMaterial({ color: 0x16100a, roughness: 0.3, metalness: 0.08 });
+  const eyeGeo = new THREE.SphereGeometry(0.022, 8, 6);
+  const eyeMat = new THREE.MeshStandardMaterial({ color: 0x16100a, emissive: 0xffa21f, emissiveIntensity: 2.2, roughness: 0.4 });
   const hbGeo = new THREE.BoxGeometry(cfg.hitboxW, cfg.hitboxH, cfg.hitboxW);
   const hbMat = new THREE.MeshBasicMaterial({ visible: false });
 
@@ -178,6 +178,7 @@ export function createStrawlings({ scene, groundHeight, getSunweight, getPlayer,
     const group = new THREE.Group();
     group.name = `strawling_${i}`;
     group.visible = false;
+    group.scale.setScalar(1.55); // ~70 cm: the head stands clear of the grass
     root.add(group);
 
     const bodyPivot = new THREE.Group();
@@ -270,7 +271,7 @@ export function createStrawlings({ scene, groundHeight, getSunweight, getPlayer,
   }
 
   function syncTransform(s) {
-    const sink = s.state === 'dormant' ? -0.065 : s.state === 'retreat' ? -0.32 * clamp(s.stateT / 1.1) : 0;
+    const sink = s.state === 'dormant' ? 0 : s.state === 'retreat' ? -0.32 * clamp(s.stateT / 1.1) : 0;
     s.group.position.set(s.pos.x, s.pos.y + sink, s.pos.z);
     s.group.rotation.y = s.yaw;
     s.bodyPivot.scale.set(s.scaleX, s.scaleY, s.scaleX);

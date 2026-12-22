@@ -17,7 +17,8 @@ const CSS = `
 #fpsMotes{position:absolute;inset:0;overflow:hidden;pointer-events:none}
 #fpsMotes i{position:absolute;left:0;bottom:0;width:8px;height:8px;border-radius:50%;opacity:0;background:radial-gradient(circle,#fffbe2 0%,#f7be42 54%,rgba(240,165,30,0) 100%);box-shadow:0 0 10px rgba(255,205,75,.92)}
 #fpsDir{position:absolute;left:50%;top:50%;width:0;height:0;opacity:0}
-#fpsDir i{position:absolute;left:-90px;top:-250px;width:180px;height:44px;background:radial-gradient(ellipse 50% 50% at 50% 100%,rgba(205,28,14,.85),rgba(205,28,14,0) 100%);clip-path:polygon(0 100%,10% 20%,50% 0,90% 20%,100% 100%)}
+/* a wide arc out by the screen edge: a short wedge near the crosshair read as a red ribbon floating in the world */
+#fpsDir i{position:absolute;left:-170px;top:-440px;width:340px;height:60px;border-top:12px solid rgba(205,28,14,.72);border-radius:50%;filter:drop-shadow(0 0 10px rgba(205,28,14,.9))}
 #fpsVital{position:absolute;left:26px;bottom:24px;display:flex;align-items:center;gap:12px}
 #fpsHud #fpsHp{position:relative;left:auto;bottom:auto;width:210px}
 #fpsHp .bar{height:9px;margin-top:4px;background:#3b2f1a;border:1px solid #2a2116;overflow:hidden;position:relative;transform-origin:center}
@@ -30,6 +31,8 @@ const CSS = `
 #fpsTonic svg{width:32px;height:32px;display:block;position:relative;z-index:1}
 #fpsTonic .sweep{position:absolute;inset:1px;border-radius:50%;z-index:2;pointer-events:none;display:none}
 #fpsTonic .cd{position:absolute;inset:0;display:none;align-items:center;justify-content:center;font-family:'CourierFPS',monospace;font-size:13px;font-weight:700;color:#fff2cf;text-shadow:0 1px 3px #000,0 0 6px rgba(0,0,0,.9);z-index:3}
+#fpsTonic .num{position:absolute;left:-4px;top:-5px;z-index:4;min-width:14px;font-family:'CourierFPS',monospace;font-size:12px;font-weight:700;line-height:16px;text-align:center;color:#fff2cf;background:#6e1c10;border:1px solid #2a2116;border-radius:9px;display:none}
+#fpsTonic.empty svg{opacity:.25;filter:grayscale(1)}
 #fpsTonic .key{position:absolute;bottom:-4px;right:-2px;z-index:4;font-family:'CourierFPS',monospace;font-size:11px;font-weight:700;line-height:14px;padding:0 4px;color:#2a2116;background:linear-gradient(#f0e4c6,#d5c08c);border:1px solid #6b5630;border-radius:3px;box-shadow:0 1px 3px rgba(0,0,0,.45)}
 #fpsTonic .pulse{position:absolute;inset:-3px;border-radius:50%;border:2px solid #ffd96a;box-shadow:0 0 12px rgba(245,186,52,.85);opacity:0;pointer-events:none;z-index:0}
 #fpsSun{left:50%;top:16px;transform:translateX(-50%);text-align:center;min-width:230px}
@@ -44,7 +47,9 @@ const CSS = `
 #fpsHit{position:absolute;left:50%;top:50%;width:34px;height:34px;margin:-17px;opacity:0}
 #fpsHit i{position:absolute;left:50%;top:50%;width:3px;height:11px;background:#fff;box-shadow:0 0 3px #000;transform-origin:center}
 #fpsHit.head i{background:#ff5a2a;height:15px;width:4px}
-#fpsToast{position:absolute;left:50%;top:22%;transform:translateX(-50%);font-style:italic;font-size:30px;color:#fff3d6;text-shadow:0 2px 12px #000;opacity:0;transition:opacity .5s;white-space:nowrap}
+#fpsHit.kill i{height:22px;width:5px}
+#fpsHit.kill.head i{background:#ffc93a}
+#fpsToast{position:absolute;left:50%;top:22%;transform:translateX(-50%);font-style:italic;font-size:30px;line-height:1.25;color:#fff3d6;text-shadow:0 1px 4px #000;opacity:0;transition:opacity .5s;width:max-content;max-width:min(900px,78vw);box-sizing:border-box;text-align:center;padding:6px 22px 8px;background:rgba(24,16,7,.76);border:1px solid rgba(214,190,134,.5);border-radius:3px;box-shadow:0 3px 16px rgba(0,0,0,.4)}
 .fpsOv{position:fixed;inset:0;z-index:20;display:none;align-items:center;justify-content:center;flex-direction:column;background:rgba(14,10,4,.62);font-family:'CormorantFPS',Georgia,serif;color:#f1e4c3;text-align:center;pointer-events:auto}
 .fpsOv h1{font-size:56px;font-weight:500;letter-spacing:.14em;margin:0 0 8px;text-transform:uppercase}
 .fpsOv p{font-size:22px;margin:6px 0;font-style:italic;max-width:640px}
@@ -55,18 +60,20 @@ const CSS = `
 #fpsDead{background:rgba(22,5,3,.78)} #fpsEnd{background:rgba(10,8,6,0.72)}
 .fpsOv .card{position:relative;padding:34px 64px 30px;max-width:640px;color:#2a2116;background:linear-gradient(#ecdfbe,#d9c796);border:1px solid #6b5630;border-radius:3px;box-shadow:0 14px 50px rgba(0,0,0,.65),inset 0 0 46px rgba(120,90,40,.34),inset 0 0 0 7px rgba(236,223,190,.5),inset 0 0 0 8px rgba(107,86,48,.55)}
 .fpsOv .card h1{color:#3a2a10;font-size:46px;margin:0 0 4px}.fpsOv .card .lab{margin-bottom:14px}
-.fpsOv .card p{font-size:26px;margin:8px 0;color:#2a2116}.fpsOv .card hr{border:0;border-top:1px solid #6b5630;opacity:.5;margin:14px 40px}
+.fpsOv .card p{font-size:26px;margin:8px 0;color:#2a2116}.fpsOv .card button{display:inline-block}
+#fpsPause .card{padding:18px 44px 16px;width:540px;max-height:96vh;overflow:auto;box-sizing:border-box}#fpsPause .card button{display:block;width:100%;margin:5px 0;padding:min(8px,.7vh) 10px;font-size:clamp(20px,2.4vh,25px)}#fpsPause h1{font-size:clamp(36px,4.4vh,46px)}#fpsPause hr{margin:6px 20px}#fpsPause .card .lab{margin-bottom:6px;font-size:clamp(13px,1.6vh,16px)}
+.fpsOv .card hr{border:0;border-top:1px solid #6b5630;opacity:.5;margin:14px 40px}
 `;
 const VIAL_SVG = `<svg viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="fpsAmber" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#f7ca54"/><stop offset="48%" stop-color="#e18c1e"/><stop offset="100%" stop-color="#a84e09"/></linearGradient></defs><rect x="13" y="3" width="6" height="4" rx="1" fill="#8b5a2b" stroke="#4a3518" stroke-width="1.2"/><path d="M11.5 7.5 H20.5 M13 7.5 V11.5 L8.5 17.5 C7.5 18.8 7.5 21 8 23.2 C8.5 25.5 10.5 27 13 27 H19 C21.5 27 23.5 25.5 24 23.2 C24.5 21 24.5 18.8 23.5 17.5 L19 11.5 V7.5" fill="rgba(255,250,236,0.56)" stroke="#4a3518" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/><path d="M9.4 18.2 H22.6 C23.3 19.6 23.3 21.4 22.9 23 C22.4 24.9 20.8 26.1 18.8 26.1 H13.2 C11.2 26.1 9.6 24.9 9.1 23 C8.7 21.4 8.7 19.6 9.4 18.2 Z" fill="url(#fpsAmber)"/><ellipse cx="16" cy="18.2" rx="6.4" ry="1.1" fill="#fde392" opacity="0.78"/><path d="M10.6 19.2 C10.3 21 10.5 23.2 11.6 24.5" fill="none" stroke="#fff6d6" stroke-width="1.2" stroke-linecap="round" opacity="0.72"/></svg>`;
 const SUN_SVG = `<svg class="sun" viewBox="0 0 20 20" aria-hidden="true"><g stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><line x1="10" y1="1.5" x2="10" y2="3.8"/><line x1="10" y1="16.2" x2="10" y2="18.5"/><line x1="1.5" y1="10" x2="3.8" y2="10"/><line x1="16.2" y1="10" x2="18.5" y2="10"/><line x1="4" y1="4" x2="5.6" y2="5.6"/><line x1="14.4" y1="14.4" x2="16" y2="16"/><line x1="16" y1="4" x2="14.4" y2="5.6"/><line x1="5.6" y1="14.4" x2="4" y2="16"/></g><circle cx="10" cy="10" r="3.9" fill="currentColor"/><circle class="core" cx="10" cy="10" r="2.1" fill="#fff5bf"/></svg>`;
-export function createHud({ cfg, onResume, onRestart, onSens, onVol, sens = 1, vol = 0.8 }) {
+export function createHud({ cfg, form, onResume, onRetry, onBook, onQuit, onStay }) {
   const maxHp = cfg?.hp || 100;
   const st = document.createElement('style'); st.textContent = CSS; document.head.appendChild(st);
   const hud = document.createElement('div'); hud.id = 'fpsHud';
   hud.innerHTML = `<div id="fpsVig"></div><div id="fpsLowVig"></div><div id="fpsHealVig"></div><div id="fpsMotes">${'<i></i>'.repeat(26)}</div><div id="fpsDir"><i></i></div><div id="fpsCross"><div class="ring"></div><div class="dot"></div></div><div id="fpsHit"><i style="transform:translate(-50%,-50%) rotate(45deg) translateY(-14px)"></i><i style="transform:translate(-50%,-50%) rotate(135deg) translateY(-14px)"></i><i style="transform:translate(-50%,-50%) rotate(225deg) translateY(-14px)"></i><i style="transform:translate(-50%,-50%) rotate(315deg) translateY(-14px)"></i></div>
 <div id="fpsToast"></div>
 <div class="tag" id="fpsSun"><div class="head">${SUN_SVG}<div class="lab">Sunweight</div></div><div class="bar"><i></i></div><div class="clock">--:--</div></div>
-<div id="fpsVital"><div class="tag" id="fpsHp"><div class="lab">Vigour</div><div class="bar"><i></i></div></div><div id="fpsTonic" class="muted"><div class="pulse"></div>${VIAL_SVG}<div class="sweep"></div><div class="cd"></div><span class="key">Q</span></div></div>
+<div id="fpsVital"><div class="tag" id="fpsHp"><div class="lab">Vigour</div><div class="bar"><i></i></div></div><div id="fpsTonic" class="muted"><div class="pulse"></div>${VIAL_SVG}<div class="sweep"></div><div class="cd"></div><span class="num"></span><span class="key">Q</span></div></div>
 <div class="tag" id="fpsAmmo"></div>`;
   document.body.appendChild(hud);
   let cyl = null, rds = [];
@@ -77,20 +84,19 @@ export function createHud({ cfg, onResume, onRestart, onSens, onVol, sens = 1, v
   const sunBox = $('#fpsSun'), sunBar = $('#fpsSun .bar i'), sunClock = $('#fpsSun .clock'), sunIcon = $('#fpsSun .sun'), sunCore = $('#fpsSun .sun .core');
   const motes = [...hud.querySelectorAll('#fpsMotes i')].map((el) => ({ el, x: 0, y: 0, vx: 0, vy: 0, t: 0, max: 0, sc: 1, freq: 4, ph: 0 }));
   const mkOv = (id, html) => { const d = document.createElement('div'); d.className = 'fpsOv'; d.id = id; d.innerHTML = html; document.body.appendChild(d); return d; };
-  const play = mkOv('fpsPlay', `<h1>Noontide</h1><p>Survive the day. The statues move when you do not look.</p><p>Click to play</p><div class="keys">WASD move &nbsp; Shift sprint &nbsp; C crouch &nbsp; Space jump<br>Left click fire &nbsp; Right click aim &nbsp; R reload &nbsp; Q tonic &nbsp; Esc pause<br>Find shade to recover. Stone shatters at four hits, or two to the eye.</div>`);
-  const pause = mkOv('fpsPause', `<h1>Paused</h1><button id="fpsResume">Resume</button><label>Sensitivity <input id="fpsSens" type="range" min="0.3" max="2.5" step="0.05" value="${sens}"></label><label>Volume <input id="fpsVol" type="range" min="0" max="1" step="0.05" value="${vol}"></label><button id="fpsRestart">Restart</button>`);
-  const dead = mkOv('fpsDead', `<div class="card"><div class="lab">Field book &middot; Last entry</div><h1>The sun takes you</h1><hr><p>You did not find the shade in time.</p><button id="fpsRetry">Retry</button></div>`);
-  const end = mkOv('fpsEnd', `<div class="card"><div class="lab">Field book &middot; Entry the first</div><h1>Dusk</h1><hr><p>You survived the noon.</p><p>The first word is <b style="letter-spacing:.2em">SHADOW</b>.</p><hr><button id="fpsAgain">Play again</button></div>`);
-  pause.querySelector('#fpsResume').onclick = () => onResume(); pause.querySelector('#fpsRestart').onclick = () => onRestart(); dead.querySelector('#fpsRetry').onclick = () => onRestart(); end.querySelector('#fpsAgain').onclick = () => onRestart();
-  play.addEventListener('click', () => onResume());
-  pause.querySelector('#fpsSens').oninput = (e) => onSens(+e.target.value); pause.querySelector('#fpsVol').oninput = (e) => onVol(+e.target.value);
-  const ovs = { play, pause, dead, end };
+  const pause = mkOv('fpsPause', `<div class="card"><div class="lab">Field book &middot; Bookmark</div><h1>Paused</h1><hr><button id="fpsResume">Resume</button><button id="fpsBook">Field book</button><div id="fpsForm"></div><button id="fpsRestart">Last checkpoint</button><button id="fpsQuit">Quit to title</button></div>`);
+  const dead = mkOv('fpsDead', `<div class="card"><div class="lab">Field book &middot; Last entry</div><h1>The sun takes you</h1><hr><p>You did not find the shade in time.</p><button id="fpsRetry">Return to the last checkpoint</button></div>`);
+  const end = mkOv('fpsEnd', '');
+  pause.querySelector('#fpsResume').onclick = () => onResume(); pause.querySelector('#fpsRestart').onclick = () => onRetry(); dead.querySelector('#fpsRetry').onclick = () => onRetry();
+  pause.querySelector('#fpsBook').onclick = () => onBook(); pause.querySelector('#fpsQuit').onclick = () => onQuit();
+  if (form) pause.querySelector('#fpsForm').appendChild(form.el);
+  const ovs = { pause, dead, end };
   let hitT = 0, dirT = 0, vigA = 0, toastT = 0, lastAmmo = -1;
   let targetHp = maxHp, dispHp = maxHp, healVigT = 0, healFlash = 0, beatT = 0, crossBloom = 0;
   let prevTonic = 0, tonicPulseT = 0, sunW = 0, nwActive = false, sunPulseT = 0;
   const HEAL_DUR = 0.65, PULSE_DUR = 0.55;
   return {
-    el: hud, overlay(name) { for (const k in ovs) ovs[k].style.display = k === name ? 'flex' : 'none'; },
+    el: hud, overlay(name) { if (name === 'pause') form?.sync(); toast.style.visibility = name ? 'hidden' : ''; for (const k in ovs) ovs[k].style.display = k === name ? 'flex' : 'none'; },
     setWeapon(kind, mag, label) { lastAmmo = -1; const A = $('#fpsAmmo');
       if (kind === 'cylinder') { const R = 22, circ = [...Array(mag)].map((_, i) => { const a = i / mag * Math.PI * 2 - Math.PI / 2; return [37 + Math.cos(a) * R, 37 + Math.sin(a) * R]; });
         A.innerHTML = `<svg viewBox="0 0 74 74"><circle cx="37" cy="37" r="33" fill="#cdb988" stroke="#4a3a1c" stroke-width="2"/><circle cx="37" cy="37" r="5" fill="#4a3a1c"/><g id="fpsCyl">${circ.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="8.5" fill="#2b2113" stroke="#4a3a1c"/><circle class="rd" cx="${x}" cy="${y}" r="5.6" fill="#c8922c"/>`).join('')}</g><path d="M37 0 L31 -2 L43 -2Z" fill="#7c1d10"/></svg><div><div class="lab">${label}</div><div class="n"><span id="fpsN">${mag}</span><span style="opacity:.5"> / ${mag}</span></div></div>`; }
@@ -101,7 +107,8 @@ export function createHud({ cfg, onResume, onRestart, onSens, onVol, sens = 1, v
     setLoaded(mask) { rds.forEach((r, i) => { r.style.opacity = mask[i] ? 1 : 0; }); $('#fpsN').textContent = mask.filter(Boolean).length; lastAmmo = -1; },
     setHp(hp) { targetHp = clamp(hp, 0, maxHp); },
     snapHp(hp) { targetHp = dispHp = clamp(hp, 0, maxHp); hpFill.style.width = ((dispHp / maxHp) * 100).toFixed(2) + '%'; },
-    setTonic(rem, maxCd = 5, hp = targetHp) {
+    setTonic(rem, maxCd = 5, hp = targetHp, charges = null) {
+      const num = tonicEl.querySelector('.num'); num.style.display = charges == null ? 'none' : 'block'; if (charges != null) num.textContent = charges;
       const r = Math.max(0, rem || 0), cd = Math.max(0.01, maxCd || 5);
       if (prevTonic > 0 && r <= 0) tonicPulseT = PULSE_DUR;
       prevTonic = r;
@@ -115,7 +122,7 @@ export function createHud({ cfg, onResume, onRestart, onSens, onVol, sens = 1, v
       } else {
         tonicSweep.style.display = 'none';
         tonicCd.style.display = 'none';
-        tonicEl.className = hp >= maxHp - 0.5 ? 'muted' : 'ready';
+        tonicEl.className = charges === 0 ? 'empty' : hp >= maxHp - 0.5 ? 'muted' : 'ready';
       }
     },
     heal() {
@@ -134,6 +141,9 @@ export function createHud({ cfg, onResume, onRestart, onSens, onVol, sens = 1, v
       }
     },
     fire() { crossBloom = 1; },
+    setEnd(html) { end.innerHTML = html; end.style.background = 'linear-gradient(90deg, rgba(10,8,6,.04) 0 54%, rgba(10,8,6,.34) 66%)'; const b = end.querySelector('#fpsStay'); if (b) b.onclick = () => onStay(); const t = end.querySelector('#fpsQuit2'); if (t) t.onclick = () => onQuit(); },
+    killMarker(head) { hit.className = head ? 'kill head' : 'kill'; hit.style.opacity = 1; hit.style.transform = 'scale(1.7)'; hitT = 0.45; },
+    clear() { vigA = dirT = toastT = hitT = healVigT = healFlash = 0; toast.style.opacity = 0; hit.style.opacity = 0; prevTonic = 0; },
     setSun(W, clock, nw = false) {
       sunW = clamp(W, 0, 1); nwActive = !!nw;
       sunBar.style.width = Math.round(sunW * 100) + '%';
