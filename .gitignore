@@ -15,3 +15,7 @@ tools/agy/shots/
 tools/agy/*.log
 tools/agy/*.agylog
 tools/agy/*.pid
+
+# regenerable tool output
+tools/*/_out/
+tools/player/ref_gun.glb

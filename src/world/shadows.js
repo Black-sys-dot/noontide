@@ -14,7 +14,7 @@ const PRESETS = {
   high: { n: 3, size: 2048, dist: 360, every: [1, 3, 6, 10] },
   ultra: { n: 4, size: 4096, dist: 560, every: [1, 2, 5, 8] },
 };
-const FOREIGN_LAYER = 3, ZEXT_TABLE = [90, 115, 140, 140];
+const PAD = 0.15, FOREIGN_LAYER = 3, ZEXT_TABLE = [90, 115, 140, 140];
 
 function makeRT(size) {
   const dt = new THREE.DepthTexture(size, size); dt.type = THREE.UnsignedIntType; dt.format = THREE.DepthFormat;
@@ -86,7 +86,7 @@ export class ShadowRig {
     renderer.autoClear = false; renderer.shadowMap.autoUpdate = false; renderer.info.autoReset = false; renderer.xr.enabled = false;
     const children = this.root.children, visSaved = this._visSaved; visSaved.length = children.length;
     for (let c = 0; c < children.length; c++) visSaved[c] = children[c].visible;
-    let passes = 0, zn = near; const corners = this._corners, mid = this._mid, k2 = tw * tw + th * th;
+    let passes = 0, farDone = false, zn = near; const corners = this._corners, mid = this._mid, k2 = tw * tw + th * th;
     for (let i = 0; i < n; i++) {
       const zf = splits[i], st = this.state[i], cam = this.cams[i];
       // Tighter minimum bounding sphere along view ray for the frustum slice [zn, zf]
@@ -94,17 +94,20 @@ export class ShadowRig {
       mid.copy(camera.position).addScaledVector(fwd, dOpt);
       let k = 0; for (const d of [zn, zf]) for (const sy of [-1, 1]) for (const sx of [-1, 1]) { corners[k].copy(camera.position).addScaledVector(fwd, d).addScaledVector(rt, sx * tw * d).addScaledVector(up, sy * th * d); k++; }
       let R = 0; for (let c = 0; c < 8; c++) R = Math.max(R, corners[c].distanceTo(mid)); R = Math.ceil(R * 8) / 8;
-      const texel = (2 * R) / this.cfg.size;
+      // the map is drawn 15% wider than the view slice and kept while the slice stays inside it: looking around or walking no longer redraws every cascade every frame
+      const pad = R * PAD, Rm = R + pad, texel = (2 * Rm) / this.cfg.size;
       const cx = mid.dot(xA), cy = mid.dot(yA); mid.addScaledVector(xA, Math.floor(cx / texel) * texel - cx).addScaledVector(yA, Math.floor(cy / texel) * texel - cy);
-      const moved = mid.distanceToSquared(st.center) > 1e-6 || Math.abs(R - st.R) > 1e-4;
       const sunMoved = st.sun.dot(L) < (i === 0 ? 0.99999 : 0.99995);
       const due = this.frame - st.last >= cfg.every[i];
-      const jumped = !st.ready || mid.distanceToSquared(st.center) > (st.R * 0.25) ** 2;
-      const need = jumped || (i === 0 ? (moved || (sunMoved && due)) : (due && (moved || sunMoved)));
+      const jumped = !st.ready || Math.abs(R - st.R) > 1e-4 || mid.distanceToSquared(st.center) > pad * pad;
+      // animated casters (player, monsters) are refreshed on a slower beat when nothing else moves; only one far cascade is redrawn per frame, so their cost never stacks
+      const anim = this.foreign.length > 0 && (i === 0 ? (this.frame & 1) === 0 : i === 1 && this.frame - st.last >= 6);
+      const need = jumped || (i === 0 ? ((sunMoved && due) || anim) : (!farDone && ((due && sunMoved) || anim)));
       if (need) {
+        if (i > 0) farDone = true;
         const zExt = ZEXT_TABLE[i] ?? 140;
-        cam.left = -R; cam.right = R; cam.top = R; cam.bottom = -R; cam.near = 0.1; cam.far = 2 * R + zExt * 2; cam.updateProjectionMatrix();
-        cam.position.copy(mid).addScaledVector(zA, R + zExt); cam.quaternion.copy(quat); cam.updateMatrixWorld(true);
+        cam.left = -Rm; cam.right = Rm; cam.top = Rm; cam.bottom = -Rm; cam.near = 0.1; cam.far = 2 * Rm + zExt * 2; cam.updateProjectionMatrix();
+        cam.position.copy(mid).addScaledVector(zA, Rm + zExt); cam.quaternion.copy(quat); cam.updateMatrixWorld(true);
         const m = U.uSMat.value[i]; m.copy(this.bias).multiply(cam.projectionMatrix).multiply(cam.matrixWorldInverse);
         U.uTexel.value.setComponent(i, texel); U.uRange.value.setComponent(i, cam.far - cam.near);
         // Cull casters to this cascade's orthographic XY bounds and skip far-only / detail chunks
@@ -120,13 +123,13 @@ export class ShadowRig {
           const rad = this._sph.radius;
           if (ud.shadowMaxDist !== undefined && this._sph.center.distanceTo(camera.position) - rad > ud.shadowMaxDist) { o.visible = false; continue; }
           this._delta.subVectors(this._sph.center, mid);
-          o.visible = Math.abs(this._delta.dot(xA)) <= R + rad && Math.abs(this._delta.dot(yA)) <= R + rad;
+          o.visible = Math.abs(this._delta.dot(xA)) <= Rm + rad && Math.abs(this._delta.dot(yA)) <= Rm + rad;
         }
         renderer.setRenderTarget(this.rts[i]); renderer.clear(true, true, false);
         cam.layers.set(0); renderer.render(this.scene, cam); passes++;
         if (i < 2 && this.foreign.length) {
-          cam.layers.set(FOREIGN_LAYER); const bg = scene.background, fog = scene.fog, ov = scene.overrideMaterial; scene.background = null; scene.fog = null; scene.overrideMaterial = this.depthMat;
-          renderer.render(scene, cam); scene.background = bg; scene.fog = fog; scene.overrideMaterial = ov; passes++; cam.layers.set(0);
+          cam.layers.set(FOREIGN_LAYER); const bg = scene.background, fog = scene.fog, ov = scene.overrideMaterial; scene.background = null; scene.fog = null; scene.overrideMaterial = this.depthMat; scene.matrixWorldAutoUpdate = false; // the main render already updated every matrix this frame
+          renderer.render(scene, cam); scene.background = bg; scene.fog = fog; scene.overrideMaterial = ov; scene.matrixWorldAutoUpdate = true; passes++; cam.layers.set(0);
         }
         if (!st.ready) { st.ready = true; st.last = this.frame - (i === 0 ? 0 : Math.min(cfg.every[i] - 1, i)); }
         else st.last = this.frame;

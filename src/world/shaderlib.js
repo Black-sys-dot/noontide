@@ -168,7 +168,9 @@ float worldSunVis(vec3 wp, vec3 nW, float vdepth){
     v = s0;
   }
   v = min(v, hfShadow(wp));
-  return v * cloudTrans(wp.xz);
+  // a sun on or under the horizon casts nothing: without this the heightfield march runs downhill and prints hard wedges and texel steps on the ground and canvas.
+  // fully on from 5 degrees of elevation (about 6:20 to 17:40), so daytime shade is untouched
+  return mix(1.0, v * cloudTrans(wp.xz), smoothstep(0.02, 0.09, uSunDirW.y));
 }
 `;
 

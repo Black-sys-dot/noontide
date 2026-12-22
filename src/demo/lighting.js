@@ -15,7 +15,7 @@ import { mulberry32 } from '../render/noise.js';
 const CASCADES = {
   low: { n: 2, size: 1024, dist: 120, every: [1, 3, 6, 9] },
   medium: { n: 3, size: 2048, dist: 220, every: [1, 2, 5, 8] },
-  high: { n: 4, size: 2048, dist: 300, every: [1, 1, 3, 6] },
+  high: { n: 4, size: 2048, dist: 300, every: [1, 2, 4, 8] },
   ultra: { n: 4, size: 4096, dist: 420, every: [1, 1, 2, 4] },
 };
 function makeRT(size) {
@@ -70,9 +70,9 @@ function applyCloudAndSkyParams(ctx) {
     cu.uCloud0.value.x = 2500;
     cu.uCloud0.value.y = 3800;
     cu.uCloud0.value.w = 0.0044;
-    cu.uCloud1.value.x = 16000;
-    cu.uCloud1.value.y = 1 / 4800;
-    cu.uCloud1.value.z = 1 / 280;
+    cu.uCloud1.value.x = 30000;      // fewer, larger cloud masses
+    cu.uCloud1.value.y = 1 / 10500;
+    cu.uCloud1.value.z = 1 / 620;
     for (let i = 0; i < 3; i++) cu.uGodA.value[i].w = 0;
     // Soften shaded cloud undersides toward pale sky blue
     cu.uAmbBot.value.lerp(cu.uAmbTop.value, 0.38);
@@ -97,7 +97,7 @@ function applyCloudAndSkyParams(ctx) {
     const skyMesh = scene.getObjectByName('sky-dome');
     const su = skyMesh?.material?.uniforms;
     if (su) {
-      su.uP1.value.x = Math.max(su.uP1.value.x, 0.64); // wispy high-altitude cirrus streaks
+      su.uP1.value.x = Math.max(su.uP1.value.x, 0.46); // wispy high-altitude cirrus streaks
       const nt = su.uNoise?.value;
       if (nt?.image?.data && !nt.userData._demoCirrus) {
         const d = nt.image.data;

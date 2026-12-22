@@ -16,25 +16,29 @@ import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import { AssetLoader } from '../assets/loader.js';
 import world from '../world/world.js';
 import render from '../render/render.js';
-import { patchStandard } from '../world/shaderlib.js';
-import { createGround, GROUND_GLSL } from './ground.js';
-import { createCover } from './grass.js';
+import { patchStandard, U as SHADE_U } from '../world/shaderlib.js';
+import { createGround, GROUND_GLSL, FIELD_GLSL } from './ground.js';
+import { createCover, STONE_DAWN } from './grass.js';
 import { applyCascades, createAO, ASSET_LIGHT } from './lighting.js';
-import { buildLayout, makeRubble, MONO, START, CAMP, SKULL, KING } from './dressing.js';
+import { buildLayout, makeRubble, makeScatter, MONO, START, CAMP, SKULL, KING } from './dressing.js';
 import { createSurveyor } from '../player/surveyor.js';
 import { CAM } from '../player/cameraRig.js';
 import { loadWeaponModel } from '../combat/models.js';
 import { createModels } from '../monsters/models.js';
 import { initCreatures } from './creatures.js';
 import { initFps } from '../fps/fps.js';
+import { readSettings } from '../fps/save.js';
+import { FLORA, loadFlora, createBirches } from './flora.js';
+import createAudio from '../audio/audio.js';
 
 const Q = new URLSearchParams(location.search);
 const num = (k, d) => (Q.has(k) ? +Q.get(k) : d);
-const LOOK = { cover: num('cover', 0.18), exposure: num('exp', 0.85), bloom: num('bloom', 0.55), hemi: num('hemi', 1.3), sun: num('sun', 0.85), pcf: num('pcf', 1.7), tonemap: Q.get('tm') || 'aces' };
+const LOOK = { cover: num('cover', 0.18), exposure: num('exp', 0.62), bloom: num('bloom', 0.55), hemi: num('hemi', 0.55), sun: num('sun', 2.5), pcf: num('pcf', 1.7), env: num('env', 0.36), tonemap: Q.get('tm') || 'aces' };
 const DEBUG = Q.has('debug');
-const SHOT = Q.has('shot'); let shotFrames = 0, shotArmed = false; // ?shot: after the scene + N warm frames, release scripts/shot.mjs' pending load event (see docs/INTEGRATION.md)
+const SHOT = Q.has('shot'); let shotFrames = 0, shotArmed = false; const bench = Q.has('bench') ? [] : null, benchPx = new Uint8Array(4); // ?shot: after the scene + N warm frames, release scripts/shot.mjs' pending load event (see docs/INTEGRATION.md)
 const $ = (id) => document.getElementById(id);
-const setMsg = (t) => { const e = $('loadmsg'); if (e) e.textContent = t; };
+let loadStep = 0;
+const setMsg = (t) => { const e = $('loadmsg'), b = $('loadbar'); if (e) e.textContent = t; if (b) b.style.width = Math.min(100, (++loadStep) * 19) + '%'; };
 const TAU = Math.PI * 2;
 const damp = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k * dt));
 const angDiff = (a, b) => ((b - a + Math.PI) % TAU + TAU) % TAU - Math.PI;
@@ -52,20 +56,22 @@ const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.1, 30
 // ground = heightfield + sculpt (rises/hollows) + micro-relief; EVERY height in this file (props, Surveyor, camera clamp, grass roots) goes through it
 const ground = createGround(), layout = buildLayout(); ground.setSculpt(layout.sculpt); ground.setPaths(layout.paths); ground.setClearings(layout.clearings);
 const heightAt = ground.height;
-state.settings.quality = ['low', 'medium', 'high', 'ultra'].includes(Q.get('q')) ? Q.get('q') : 'high';
+state.settings.quality = ['low', 'medium', 'high', 'ultra'].includes(Q.get('q')) ? Q.get('q') : readSettings().quality;
 state.time.hour = Q.has('t') ? +Q.get('t') : 10.5;
 state.player.pos = [START.x, heightAt(START.x, START.z), START.z]; state.player.dread = 0;
 
-const quality = new Quality(renderer); quality.enabled = false; // fixed tier, no dynamic-resolution drift in the showcase
+const quality = new Quality(renderer); // fixed tier; gentle dynamic resolution (down to 0.8) when frames slip. Off in ?shot captures (sharp), on in ?perf
+quality.enabled = (!Q.has('shot') || Q.has('perf')) && !Q.has('nodrs'); quality.min = 0.8;
 const assets = new AssetLoader(renderer);
 const ctx = { THREE, bus, EV, state, config, renderer, scene, camera, quality, assets, modules: null };
 const mm = (ctx.modules = new ModuleManager(ctx));
 mm.register(world); mm.register(render);
+const audio = mm.register(createAudio); // procedural audio (src/audio): unlocks on the first click, silent with ?mute
 bus.on(EV.QUALITY_CHANGE, ({ settings }) => mm.onQuality(settings));
 addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); quality.apply(); });
 window.noontide = ctx;
 
-config.QUALITY[state.settings.quality].cloudSteps = 128; // demo: dense march + blue-noise jitter = no visible step banding
+for (const k of [state.settings.quality, 'high', 'ultra']) config.QUALITY[k].cloudSteps = num('csteps', 128); // demo: dense march + blue-noise jitter = no visible step banding
 setMsg('building terrain, sky and clouds...');
 await mm.initAll();
 bus.emit(EV.BOOT_DONE, {});
@@ -87,8 +93,22 @@ R.setWeather({ coverage: LOOK.cover }); R.update(60); // (one long step: the clo
 }
 const ao = createAO(R.post, camera); // depth-only SSAO / contact shadow (lighting.js), high + ultra tiers
 const aoSync = () => ao.set(!Q.has('noao') && (quality.preset === 'high' || quality.preset === 'ultra')); aoSync(); bus.on(EV.QUALITY_CHANGE, aoSync);
+const SHADE_SKY = new THREE.Color(0.36, 0.42, 0.95), HAZE = new THREE.Color();
+// mid-morning / late afternoon the low warm key on straw albedo turns everything mustard: pull the key toward cream (same luminance). 0 at 6:00, 12:00, 19:00.
+const CREAM = new THREE.Color(1.0, 0.94, 0.92), WHITEN = new THREE.Color(), TMP_C = new THREE.Color();
+const step01 = THREE.MathUtils.smoothstep;
+const yellowFix = (h) => Math.max(step01(h, 6.2, 7.5) * (1 - step01(h, 10.5, 11.9)), step01(h, 12.4, 14) * (1 - step01(h, 17.6, 18.8)));
+const neutralise = (c, k) => { const l = c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722; return c.lerp(WHITEN.copy(CREAM).multiplyScalar(l / 0.95), k); };
 const demoLights = () => { // runs after render.update every frame: soft fill from the sky dome + a slightly gentler key, both on top of the PMREM
-  R.hemi.intensity *= LOOK.hemi; R.sun.intensity *= LOOK.sun;
+  // low sun (dawn / dusk, or the night edge): lift the cool fill and the exposure so shade stays readable; noon keeps the hard contrast
+  const low = 1 - THREE.MathUtils.smoothstep(SHADE_U.uSunDirW.value.y, 0.12, 0.72);
+  R.hemi.intensity *= LOOK.hemi * (1 + 2.6 * low); R.sun.intensity *= LOOK.sun;
+  scene.environmentIntensity *= 1 + 0.9 * low; R.setExposure(LOOK.exposure * (1 + 0.42 * low));
+  W.visual.uniforms.uShadowTint.value.set(0.07, 0.09, 0.24).multiplyScalar(1 + 1.6 * low);
+  R.hemi.color.lerp(SHADE_SKY, 0.55 + 0.2 * low);
+  const yk = yellowFix(state.time.hour);
+  if (yk > 0) { neutralise(R.sun.color, 0.9 * yk); { const v = SHADE_U.uSunCol.value, c = neutralise(TMP_C.setRGB(v.x, v.y, v.z), 0.9 * yk); v.set(c.r, c.g, c.b); } neutralise(R.hemi.groundColor, 0.8 * yk); }
+  scene.fog.color.lerp(HAZE.copy(SHADE_SKY).multiplyScalar(scene.fog.color.g * 1.1), 0.32);   // horizon haze leans blue, not cream-white                                  // blue-violet fill: shade reads cool against the straw-gold sun side
   W.visual.uniforms.uCloudShadowParams.value.x = Math.min(W.visual.uniforms.uCloudShadowParams.value.x, 0.5);
   W.visual.uniforms.uSInfo.value.y = LOOK.pcf / rig.cfg.size; // wider PCF radius = soft sun-shadow edges
 };
@@ -152,7 +172,7 @@ try {
     const rep2 = (a, b) => { if (!f.includes(a)) { miss++; console.warn('[demo] terrain patch missed:', a.slice(0, 70)); return; } f = f.replace(a, b); };
     sh.uniforms.uPhGrass = { value: ph.grass }; sh.uniforms.uPhGrassN = { value: ph.grassN }; sh.uniforms.uPhGrassH = { value: ph.grassH }; sh.uniforms.uPhSoilH = { value: ph.soilH };
     Object.assign(sh.uniforms, ground.uniforms);
-    rep2('uniform vec4 uTexMix;', 'uniform vec4 uTexMix; uniform sampler2D uPhGrass; uniform sampler2D uPhGrassN; uniform sampler2D uPhGrassH; uniform sampler2D uPhSoilH; varying vec2 vGrad;\n' + GROUND_GLSL + POM_GLSL);
+    rep2('uniform vec4 uTexMix;', 'uniform vec4 uTexMix; uniform sampler2D uPhGrass; uniform sampler2D uPhGrassN; uniform sampler2D uPhGrassH; uniform sampler2D uPhSoilH; varying vec2 vGrad;\n' + GROUND_GLSL + FIELD_GLSL + POM_GLSL);
     { // vertex: micro-relief + sculpt (rises / hollows) displace the tile vertices; the analytic gradient is interpolated for lighting
       let v = sh.vertexShader;
       v = v.replace('attribute vec4 aBiome;', GROUND_GLSL + 'varying vec2 vGrad;\nattribute vec4 aBiome;');
@@ -165,8 +185,32 @@ try {
     rep2('vec2 t_p = vWPos.xz;', POM_BODY);
     rep2('diffuseColor.rgb = t_alb;', `{
   vec2 t_oc = objectContact(vWPos.xz);
-  t_alb = mix(t_alb, t_alb * vec3(0.7, 0.62, 0.52), t_oc.y * 0.6);                       // dirt / rubble ring under every landmark
-  t_alb *= mix(1.0, 0.8, 1.0 - t_oc.x);
+  float t_dv = length(vWPos - cameraPosition);
+  // straw litter under the grass drifts (same density field the blades use), so the cover never sits on a grey carpet
+  float t_dr = smoothstep(0.2, 0.95, fieldAt(t_p).g) * (1.0 - smoothstep(80.0, 118.0, t_dv));
+  t_alb = mix(t_alb, vec3(0.23, 0.135, 0.032) * (0.6 + 0.8 * vn(t_p * 3.1)), t_dr * 0.72);
+  // far hills: broad dark scrub blotches for readable shapes, and a calmer (less acid) tone toward the horizon
+  float t_scr = smoothstep(0.56, 0.7, fbm2(t_p * 0.028 + 3.0) * 0.7 + fbm2(t_p * 0.13) * 0.3) * smoothstep(70.0, 170.0, t_dv);
+  t_alb = mix(t_alb, vec3(0.085, 0.09, 0.045), t_scr * 0.65);
+  t_alb = mix(t_alb, mix(vec3(dot(t_alb, vec3(0.3, 0.6, 0.1))), t_alb, 0.72), smoothstep(160.0, 700.0, t_dv));
+  float t_near = 1.0 - smoothstep(5.0, 16.0, t_dv);
+  if (t_near > 0.01) { // crisp soil close up: crossed straw fibres, grit and pale crumbs (cm scale)
+    vec2 fa = vec2(t_p.x * 0.8 + t_p.y * 0.6, t_p.y * 0.8 - t_p.x * 0.6), fb = vec2(t_p.x * 0.25 - t_p.y * 0.97, t_p.x * 0.97 + t_p.y * 0.25);
+    float f1 = smoothstep(0.68, 0.84, vn(fa * vec2(9.0, 75.0) + vn(t_p * 3.0) * 2.0)), f2 = smoothstep(0.7, 0.86, vn(fb * vec2(11.0, 68.0) + vn(t_p * 4.0) * 2.0));
+    float gr = vn(t_p * 38.0), cr = smoothstep(0.76, 0.86, vn(t_p * 21.0 + 7.0));
+    float soilK = 1.0 - smoothstep(uPathCfg.y * 0.5, uPathCfg.y * 1.3, pathDist(vWPos.xz));
+    t_alb *= mix(1.0, 0.76 + 0.48 * gr, t_near);
+    t_alb = mix(t_alb, vec3(0.46, 0.30, 0.085), max(f1, f2) * 0.45 * t_near * (1.0 - soilK));
+    t_alb = mix(t_alb, vec3(0.42, 0.34, 0.18), cr * 0.4 * t_near);
+  }
+  ${FLORA ? `{ // wheat drifts continue past the last card ring
+    float wf = vn(t_p * 0.055) * 0.62 + vn(t_p * 0.17 + 7.0) * 0.28 + vn(t_p * 0.61 + 3.0) * 0.1;
+    float wp = smoothstep(0.43, 0.57, wf) * (1.0 - smoothstep(0.16, 0.3, t_slope)), wk = wp * smoothstep(80.0, 112.0, t_dv);
+    t_alb = mix(t_alb, vec3(0.19, 0.145, 0.05) * (0.8 + 0.4 * vn(t_p * 5.0)), wp * (1.0 - wk) * 0.55 * smoothstep(2.0, 5.0, pathDist(vWPos.xz)));   // litter and stem shade inside a patch
+    t_alb = mix(t_alb, vec3(0.33, 0.25, 0.09) * (0.7 + 0.6 * swell(t_p)), wk * 0.7);
+  }` : ''}
+  // the far plain sinks into a warm-to-violet haze instead of bleaching to white
+  t_alb = mix(t_alb, vec3(0.17, 0.135, 0.10), smoothstep(300.0, 900.0, t_dv) * 0.85);
   t_alb *= t_cav;
   t_ocx = t_oc.x;
 }
@@ -188,14 +232,14 @@ diffuseColor.rgb = t_alb;`);
   phC *= detailMul(txB, texAvg(uTexSoil), 0.55);
   t_steppe = phC * mix(vec3(0.94, 0.92, 0.86), vec3(1.10, 1.05, 0.95), t_m1);
   // dry straw / olive-beige, not yellow: desaturate + warm-olive tone, then macro variation (dark patches, olive patches, bare-soil paths)
-  t_steppe = mix(vec3(dot(t_steppe, vec3(0.333))), t_steppe, 0.66) * vec3(0.93, 0.84, 0.64);
+  t_steppe = mix(vec3(dot(t_steppe, vec3(0.333))), t_steppe, 0.86) * vec3(1.02, 0.85, 0.54);   // straw gold
   float mv = fbm2(t_p * 0.0065 + 31.0), mv2 = fbm2(t_p * 0.0021 + 5.0);
-  t_steppe *= mix(0.62, 1.08, smoothstep(0.32, 0.66, mv));
+  t_steppe *= mix(0.72, 1.12, smoothstep(0.32, 0.66, mv));
   t_steppe = mix(t_steppe, t_steppe * vec3(0.82, 0.88, 0.66), smoothstep(0.52, 0.74, mv2) * 0.7);
   // trodden trails (the authored polylines of dressing.js): bare, paler, slightly compacted soil with a wobbling edge; the grass cover is cleared by the same mask
   float pw = uPathCfg.y, pd = pathDist(vWPos.xz);
   float pth = 1.0 - smoothstep(pw * 0.5 + (vn(t_p * 2.7) - 0.5) * 0.55 * pw, pw * 1.3, pd);
-  vec3 pcol = sA * vec3(0.98, 0.84, 0.62) * (0.82 + 0.3 * t_f2) * mix(1.0, 0.8, smoothstep(0.0, pw * 0.7, pw - pd));
+  vec3 pcol = vec3(dot(sA, vec3(0.333))) * vec3(1.42, 1.24, 0.9) * (0.82 + 0.3 * t_f2) * mix(1.0, 0.8, smoothstep(0.0, pw * 0.7, pw - pd));
   t_steppe = mix(t_steppe, pcol, pth * 0.94);
   { vec3 dA = texture(uTexSoil, t_p * 1.7 + 0.2).rgb, dB = texture(uPhGrass, t_p * 2.9 + 0.6).rgb; float dm = (1.0 - smoothstep(6.0, 34.0, length(vWPos - cameraPosition)));
     t_steppe = mix(vec3(dot(t_steppe, vec3(0.333))), t_steppe, 1.0 - 0.22 * dm);
@@ -209,18 +253,19 @@ diffuseColor.rgb = t_alb;`);
     rep2('t_chalk *= mix(vec3(0.8, 0.9, 0.93), vec3(1.0), smoothstep(0.2, 0.6, t_cn));', '');
     rep2('t_chalk *= detailMul(tx, texAvg(uTexChalk), 0.9) * detailMul(txB, texAvg(uTexChalk), 0.4);', `{
   vec3 rc = mix(vec3(dot(tx, vec3(0.333))), tx, 0.45);
-  t_chalk = mix(vec3(dot(t_chalk, vec3(0.333))) * vec3(0.60, 0.57, 0.52), rc * vec3(0.80, 0.76, 0.69), 0.75) * detailMul(txB, texAvg(uTexChalk), 0.3);
+  t_chalk = mix(vec3(dot(t_chalk, vec3(0.333))) * vec3(0.82, 0.76, 0.62), rc * vec3(1.12, 1.04, 0.86), 0.75) * detailMul(txB, texAvg(uTexChalk), 0.3);
 }`);
     // hills = grassy steppe; chalk/rock only on steep faces (no ridge-wide white, no strata stripes)
-    rep2('float t_reveal = smoothstep(0.11, 0.2, t_slope + (t_m2 - 0.5) * 0.07);', 'float t_reveal = 0.0;');
+    rep2('float t_reveal = smoothstep(0.11, 0.2, t_slope + (t_m2 - 0.5) * 0.07);', 'float t_strata = smoothstep(0.3, 0.8, sin(vWPos.y * 0.5 + fbm2(t_p * 0.022) * 17.0 + fbm2(t_p * 0.11) * 3.0) * 0.5 + 0.5 + (fbm2(t_p * 0.16) - 0.5) * 1.3); float t_reveal = smoothstep(0.14, 0.27, t_slope + (fbm2(t_p * 0.035) - 0.5) * 0.18) * smoothstep(0.45, 0.85, t_strata) * smoothstep(0.38, 0.62, fbm2(t_p * 0.012 + 19.0)) * smoothstep(60.0, 110.0, length(vWPos - cameraPosition)); // broken chalk ledges on the steep flanks');
     rep2('t_reveal = max(t_reveal, smoothstep(0.6, 0.7, fbm2(t_p * 0.045 + 8.0)) * 0.5 * smoothstep(0.1, 0.5, t_ridge));', '');
     rep2('vec3 t_ridgeC = mix(t_turf, t_chalk, t_reveal);', 'vec3 t_ridgeC = mix(t_turf * vec3(0.93, 0.93, 0.76), t_chalk, t_reveal);');
     rep2('nd.y += cos(vWPos.y * 2.3 + t_cn * 5.0) * 0.07 * t_reveal * smoothstep(0.1, 0.25, t_slope) * (1.0 - smoothstep(60.0, 400.0, t_dist));', '');
+    f = f.replace('p.y + 0.6 - h', 'p.y + 3.5 - h'); // the drawn hills are de-terraced: give the heightfield march slack so it cannot paint black slivers
     sh.fragmentShader = f;
   };
   tm.needsUpdate = true;
   // airy shadows: warm-neutral sky fill instead of the teal tint, softer cloud shadows (the bluish stain on the ground)
-  W.visual.uniforms.uShadowTint.value.set(0.20, 0.23, 0.28);
+  W.visual.uniforms.uShadowTint.value.set(0.07, 0.09, 0.24);   // blue-violet shade
 }
 
 /* ------------------------------------------------------------------ image-based lighting: PMREM from the procedural sky HDRs (sun disc clamped: the sun is the shadowed directional light) */
@@ -245,9 +290,10 @@ const envSets = [];
 const ENV_KEYS = [['night', 0, 0.25], ['dawn', 5.8, 0.55], ['noon', 12.5, 1.15], ['dusk', 19.2, 0.55], ['night', 24, 0.25]];
 function updateEnv(hour) { // nearest key env + smooth intensity (cheap: no per-frame PMREM)
   let best = ENV_KEYS[0], bd = 1e9; for (const k of ENV_KEYS) { const d = Math.abs(k[1] - hour); if (d < bd) { bd = d; best = k; } }
+  if (hour > 7.4 && hour < 17.6) best = ENV_KEYS[2]; // the warm dawn / dusk sky stays at the ends of the day (it tinted 8:30 and 16:00 yellow)
   const e = envSets.find((x) => x.name === best[0]); if (e) scene.environment = e.tex;
   let i0 = ENV_KEYS[0], i1 = ENV_KEYS[ENV_KEYS.length - 1]; for (let n = 0; n < ENV_KEYS.length - 1; n++) if (hour >= ENV_KEYS[n][1] && hour <= ENV_KEYS[n + 1][1]) { i0 = ENV_KEYS[n]; i1 = ENV_KEYS[n + 1]; }
-  const u = THREE.MathUtils.clamp((hour - i0[1]) / Math.max(1e-3, i1[1] - i0[1]), 0, 1); scene.environmentIntensity = THREE.MathUtils.lerp(i0[2], i1[2], u * u * (3 - 2 * u));
+  const u = THREE.MathUtils.clamp((hour - i0[1]) / Math.max(1e-3, i1[1] - i0[1]), 0, 1); scene.environmentIntensity = THREE.MathUtils.lerp(i0[2], i1[2], u * u * (3 - 2 * u)) * LOOK.env;
 }
 updateEnv(state.time.hour);
 
@@ -259,7 +305,7 @@ const ALBEDO_LIFT = /* glsl */`
 #include <map_fragment>
 {
   vec3 lc = max(diffuseColor.rgb, vec3(0.0)); float ll = dot(lc, vec3(0.2126, 0.7152, 0.0722));
-  lc = pow(lc, vec3(0.78));
+  lc = pow(lc, vec3(0.86));
   lc += (1.0 - smoothstep(0.0, 0.25, ll)) * vec3(0.034, 0.030, 0.024);
   diffuseColor.rgb = lc;
 }`;
@@ -269,8 +315,19 @@ const RIM_LIGHT = /* glsl */`
   vec3 rN = inverseTransformDirection(normal, viewMatrix);
   float rf = pow(1.0 - clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0), 2.4);
   float ru = 0.45 + 0.55 * clamp(rN.y * 0.5 + 0.5, 0.0, 1.0);
-  reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(0.72, 0.86, 1.0) * rf * ru * 0.85;
+  reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(0.62, 0.72, 1.0) * rf * ru * 0.32;
 }`;
+const FOLIAGE_LIGHT = 'reflectedLight.indirectDiffuse += diffuseColor.rgb * uSunCol * vec3(0.5, 0.42, 0.2) * uSInfo.w;\n';
+const CHALK_F = /* glsl */`
+{ vec3 cw = abs(normalize(cross(dFdx(vWPos), dFdy(vWPos)))); cw = pow(cw, vec3(4.0)); cw /= cw.x + cw.y + cw.z;
+  vec3 det = vec3(0.0);
+  for (int k = 0; k < 2; k++) { float cs = k == 0 ? 0.37 : 1.6; det += (texture(uDetail, vWPos.zy * cs).rgb * cw.x + texture(uDetail, vWPos.xz * cs).rgb * cw.y + texture(uDetail, vWPos.xy * cs).rgb * cw.z); }
+  float dl = dot(det, vec3(0.333)) * 0.5, al = dot(texture(uDetail, vWPos.xz * 0.37, 9.0).rgb, vec3(0.333));
+  float cl = dot(diffuseColor.rgb, vec3(0.3, 0.6, 0.1));
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(pow(max(cl, 0.0), 0.6)) * vec3(0.80, 0.75, 0.62), uChalk);
+  diffuseColor.rgb *= clamp(1.0 + (dl / max(al, 0.02) - 1.0) * 0.9, 0.55, 1.45);
+}`;
+const BOUNCE_F = 'reflectedLight.indirectDiffuse += diffuseColor.rgb * uSunCol * vec3(0.55, 0.42, 0.24) * clamp(0.75 - 0.5 * inverseTransformDirection(normal, viewMatrix).y, 0.0, 1.0) * uSInfo.w;\n';
 function tuneMaterial(src, kind, inPlace) {
   const m = inPlace ? src : src.clone();
   if (!m.isMeshStandardMaterial) return m;
@@ -278,7 +335,12 @@ function tuneMaterial(src, kind, inPlace) {
   for (const key of ['normalMap', 'roughnessMap', 'metalnessMap', 'aoMap']) { const t = m[key]; if (t) t.anisotropy = maxAniso; }
   if (m.aoMap) m.aoMapIntensity = 0.5; // baked AO (ORM red): half strength, it only darkens indirect light
   m.envMapIntensity = 1; // actual strength is scene.environmentIntensity (time of day)
-  patchStandard(m, 'demo-' + kind, { fColor: ALBEDO_LIFT, fEnd: RIM_LIGHT + ASSET_LIGHT }); // world sun shadows + fog + albedo lift + rim; material values come from the GLB, lit by the PMREM sky
+  // canvas is not metal, and the packed ORM of the tent carries 4x4 compression blocks in metalness / roughness that printed pixel steps under a grazing sky
+  if (kind === 'cloth') { m.metalnessMap = null; m.roughnessMap = null; m.aoMap = null; m.metalness = 0; m.roughness = 0.88; }
+  const rocky = (kind === 'bone' || kind === 'stone') && ph.rock;
+  patchStandard(m, 'demo-' + kind, rocky
+    ? { fHead: 'uniform sampler2D uDetail; uniform float uChalk;\n', fColor: ALBEDO_LIFT + CHALK_F, fEnd: RIM_LIGHT + ASSET_LIGHT + BOUNCE_F + (kind === 'stone' ? STONE_DAWN : ''), extraUniforms: { uDetail: { value: ph.rock }, uChalk: { value: kind === 'bone' ? 0.6 : 0.25 } } }
+    : { fColor: ALBEDO_LIFT, fEnd: RIM_LIGHT + ASSET_LIGHT + (kind === 'foliage' ? FOLIAGE_LIGHT : '') }); // world sun shadows + fog + albedo lift + rim; material values come from the GLB, lit by the PMREM sky
   return m;
 }
 function tuneObject(obj, kind, { inPlace = false, cast = false } = {}) {
@@ -305,6 +367,20 @@ function addStaticCaster(root) { // static GLB -> depth-only clone in the world'
   root.updateMatrixWorld(true);
   root.traverse((o) => { if (!o.isMesh) return; const p = new THREE.Mesh(o.geometry, rig.depthMat); p.matrixAutoUpdate = false; p.matrix.copy(o.matrixWorld); p.matrixWorld.copy(o.matrixWorld); rig.addCaster(p); });
 }
+/** quantile q of (underside - terrain) over an 8x8 grid across the object's base: > 0 means that share of the base still hangs in the air */
+function footClearance(root, q) {
+  const box = new THREE.Box3().setFromObject(root), H = box.max.y - box.min.y, sx = (box.max.x - box.min.x) / 8 || 1, sz = (box.max.z - box.min.z) / 8 || 1, v = new THREE.Vector3(), low = new Map();
+  root.traverse((o) => {
+    const p = o.isMesh && o.geometry.attributes.position; if (!p) return;
+    for (let i = 0; i < p.count; i++) {
+      v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld);
+      const k = Math.min(7, Math.floor((v.x - box.min.x) / sx)) * 8 + Math.min(7, Math.floor((v.z - box.min.z) / sz)), b = low.get(k);
+      if (!b || v.y < b.y) low.set(k, v.clone());
+    }
+  });
+  const c = [...low.values()].filter((p) => p.y < box.min.y + 0.3 * H).map((p) => p.y - heightAt(p.x, p.z)).sort((a, b) => a - b);
+  return c.length ? c[Math.min(c.length - 1, Math.floor(q * c.length))] : 0;
+}
 /**
  * o: {x, z, h | len, yaw, kind, key, collide:r factor, lie:bool, sink, name}. Finished GLB fronts are -Z: inner wrapper yaw PI so the front is +Z, then `yaw`
  * turns the +Z front to a direction (see faceYaw). h = fit by height (m), len = fit by longest horizontal side (m).
@@ -324,20 +400,38 @@ async function addProp(id, o) {
   root.position.set(o.x, 0, o.z); scene.add(root); root.updateMatrixWorld(true);
   const wb = new THREE.Box3().setFromObject(root), ws = wb.getSize(new THREE.Vector3());
   const gy = groundMin(o.x, o.z, Math.min(Math.max(ws.x, ws.z) * 0.32, 14));
-  root.position.y = gy - wb.min.y - (o.sink ?? 0.03); root.updateMatrixWorld(true); wb.setFromObject(root);
-  addStaticCaster(root);
-  if (!o.noBlob) { const big = id.startsWith('birch') ? 0.1 : 0.62; addBlob(o.x, o.z, Math.max(ws.x * 0.5 * big, 0.25), Math.max(ws.z * 0.5 * big, 0.25), id.startsWith('birch') ? 0.4 : 0.55, root.rotation.y); }
-  const info = { id, root, x: o.x, z: o.z, y: root.position.y, size: ws, box: wb, scale: s };
+  root.position.y = gy - wb.min.y - (o.sink ?? 0.03); root.updateMatrixWorld(true);
+  // the box minimum is wrong for pitched / rolled meshes on slopes: push down until the real underside meets the drawn terrain
+  { const c = footClearance(root, o.bury ?? 0.4); if (c > -0.04) { root.position.y -= c + 0.04; root.updateMatrixWorld(true); } }
+  wb.setFromObject(root);
+  // o.onto: stand it on top of an already placed prop (the field book on the tent's camp table); `lift` = how far above its ground seat that is
+  let lift = 0;
+  if (o.onto && placed.has(o.onto)) { const hit = new THREE.Raycaster(new THREE.Vector3(o.x, wb.max.y + 3, o.z), new THREE.Vector3(0, -1, 0)).intersectObject(placed.get(o.onto).root, true)[0]; if (hit && hit.point.y - gy < 1) { lift = hit.point.y - wb.min.y; root.position.y += lift; root.updateMatrixWorld(true); wb.setFromObject(root); } }
+  if (!o.onto) addStaticCaster(root);
+  if (!o.noBlob && Math.max(ws.x, ws.z) < 3.2) addBlob(o.x, o.z, Math.max(ws.x * 0.34, 0.22), Math.max(ws.z * 0.34, 0.22), 0.42, root.rotation.y); // small things only: landmarks get sun shadow + SSAO
+  const info = { id, root, x: o.x, z: o.z, y: root.position.y, size: ws, box: wb, scale: s, lift };
   placed.set(o.name || id, info);
   if (o.collide) colliders.push({ x: o.x, z: o.z, r: Math.max(ws.x, ws.z) / 2 * o.collide });
   return info;
 }
 
+// scripted birches and wheat (tools/flora); ?flora=1 keeps the old trees and wheat cards
+const flora = FLORA ? await loadFlora(renderer) : null, birches = flora ? createBirches({ scene, rig, data: flora }) : null;
+const groveOccluders = [];
+function addBirch(o) { // grove birches: same spots and heights as the old props, about a third of them eyed
+  const i = +(o.name.match(/\d+$/)?.[0] ?? 0), v = o.name.startsWith('kingBirch') ? [3, 0][i] : [0, 1, 0, 3, 1, 3, 1][i];
+  const meta = birches.meta[v], y = groundMin(o.x, o.z, meta.trunkR * o.h / meta.height * 2) - (o.sink ?? 0.05);
+  groveOccluders.push(birches.add(o.x, y, o.z, o.h, o.yaw || 0, 1, v));
+  addBlob(o.x, o.z, o.h * 0.055, o.h * 0.055, 0.35);
+  // the old prop's footprint (bbox 1.155 x 0.968 at height 1.986), so grass wear, rubble and therefore the scatter stay exactly as they were
+  const c = Math.abs(Math.cos(o.yaw || 0)), n = Math.abs(Math.sin(o.yaw || 0)), a = 1.155 * o.h / 1.986, b = 0.968 * o.h / 1.986;
+  return { size: { x: c * a + n * b, z: n * a + c * b } };
+}
 setMsg('placing the landmarks...');
 const T = CAMP, tentYaw = layout.tentYaw, campAt = layout.campAt;
 const rubbleDiscs = [];
 for (const { id, o } of layout.props) {
-  const inf = await addProp(id, o);
+  const inf = birches && id === 'birch_tree_eyed' ? addBirch(o) : await addProp(id, o);
   if (!inf || !(o.rubble || o.ao)) continue;
   const r = THREE.MathUtils.clamp(0.5 * Math.sqrt(inf.size.x * inf.size.z) * (o.rubbleR ?? 0.8), 0.35, 16), k = o.rubble ?? o.ao;
   ground.addDisc(o.x, o.z, r, Math.min(k, 1)); if (o.rubble) rubbleDiscs.push({ x: o.x, z: o.z, r, k: o.rubble });
@@ -347,8 +441,15 @@ for (const { id, o } of layout.props) {
 }
 let rubbleN = 0;
 if (ph.rock) rubbleN = makeRubble({ scene, ground, ph, discs: rubbleDiscs }); // pebble / stone rings around every landmark base
+const scatter = makeScatter({ scene, ground, rig, discs: ground.discs, birches, camera });
+scatter.occluders.push(...groveOccluders);
+for (const o of scatter.occluders) colliders.push({ x: o.x, z: o.z, r: o.r }); // trunks and big rocks block walking
 // near-camera 3D ground cover (grass tufts, stalks, pebbles, stones, twigs): see grass.js. Quality tier scales the instance count.
-const cover = ph.grass && ph.soil && ph.rock ? createCover({ renderer, ground, ph, scene }) : null;
+const cards = {};
+for (const [k, f] of [...(FLORA ? [] : [['wheat', 'wheat_clump/wheat_clump_atlas_1024.png']]), ['flowers', 'steppe_wildflowers/steppe_wildflowers_atlas_1024.png']]) {
+  try { const t = await texLoader.loadAsync(config.ASSET_BASE + f); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = Math.min(8, aniso); cards[k] = t; } catch (e) { console.warn('[demo] no', f); }
+}
+const cover = ph.grass && ph.soil && ph.rock ? createCover({ renderer, ground, ph, scene, cards, flora }) : null;
 if (cover) { cover.setQuality(state.settings.quality); bus.on(EV.QUALITY_CHANGE, () => cover.setQuality(quality.preset)); }
 const fieldCam = { x: 1e9, z: 1e9 };
 
@@ -413,7 +514,11 @@ const MV = { walk: 1.6, jog: 3.5, sprint: 6.0, crouch: 1.5, accel: 13, decel: 17
 let viewTitleT = 0;
 addEventListener('keydown', (e) => {
   if (e.target && e.target.tagName === 'SELECT' && e.code.startsWith('Arrow')) return;
-  const k = e.code; keys.add(k);
+  const k = e.code;
+  if (window.__fpsTitle) return; // the menu is up
+  if (fps && !Q.has('dev') && (/^Digit[1-5]$/.test(k) || /^Bracket/.test(k) || k === 'KeyF' || k === 'KeyT' || k === 'KeyH')) return; // cheats (viewpoints, weapon swap, clock) need ?dev
+  keys.add(k);
+  if (k === 'KeyE' && fps) { if (!e.repeat) fps.interact(); return; }
   if (k === 'KeyH') { for (const id of ['hint', 'ctl']) $(id).classList.toggle('hide'); }
   else if (k === 'KeyV') { C.free = null; setFirstPerson(!C.first); }
   else if (k === 'KeyF') setWeapon(weaponIdx + 1);
@@ -436,7 +541,7 @@ addEventListener('mouseup', (e) => { if (e.button === 2) aiming = false; else dr
 addEventListener('mousemove', (e) => {
   if (document.pointerLockElement !== canvas && !dragging) return;
   const dx = e.movementX || 0, dy = e.movementY || 0; if (!dx && !dy) return;
-  releaseFree(); const sn = 0.0022 * (window.__fpsSens ?? 1); C.yaw -= dx * sn; C.pitch = THREE.MathUtils.clamp(C.pitch - dy * sn, -1.2, 1.35);
+  releaseFree(); const sn = 0.0022 * (window.__fpsSens ?? 1); C.yaw -= dx * sn; C.pitch = THREE.MathUtils.clamp(C.pitch - dy * sn * (window.__fpsInvertY ? -1 : 1), -1.2, 1.35);
 });
 addEventListener('wheel', (e) => { C.dist = THREE.MathUtils.clamp(C.dist * (1 + Math.sign(e.deltaY) * 0.1), 1.6, 14); }, { passive: true });
 
@@ -465,7 +570,7 @@ function buildViews() {
   if (sk) { const cx = 430, cz = -590; v("The Giant's remains", [cx, gy(cx, cz, 1.8), cz], [492, gy(492, -669, 4), -669], 436, -601, [SKULL.x, SKULL.z], 62); }
   // 5  the King in Yellow, small and exact on the ridge crest, long lens
   const kg = dynamicRigs.find((d) => d.kind === 'king_in_yellow');
-  if (kg) { const cx = 441, cz = -596, ky = heightAt(kg.x, kg.z); v('The King, at distance', [cx, gy(cx, cz, 1.5), cz], [kg.x, ky + 3.4, kg.z], cx - 1, cz + 5, [kg.x, kg.z], 20); }
+  if (kg) { const cx = 441, cz = -596, ky = heightAt(kg.x, kg.z); v('The King, at distance', [cx, gy(cx, cz, 2.7), cz], [kg.x, ky + 3.4, kg.z], cx - 1, cz + 5, [kg.x, kg.z], 20); }
 }
 function gotoView(n) {
   const vw = VIEWS[n - 1]; if (!vw) return;
@@ -587,7 +692,7 @@ function stepCamera(dt = 1 / 60) {
   camera.rotation.order = 'YXZ';
   const activeW = weaponList[weaponIdx], armed = !!activeW, aimNow = aiming && armed;
   C.aimT += ((aimNow ? 1 : 0) - C.aimT) * (1 - Math.exp(-11 * dt)); C.sideS += (C.side - C.sideS) * (1 - Math.exp(-9 * dt));
-  const fovT = (aimNow ? 62 * 0.74 : P.sprint ? 66 : 62); C.fov += (fovT - C.fov) * (1 - Math.exp(-(aimNow ? 14 : 7) * dt));
+  const base = window.__fpsFov ?? 62, fovT = (aimNow ? base * 0.74 : P.sprint ? base + 4 : base); C.fov += (fovT - C.fov) * (1 - Math.exp(-(aimNow ? 14 : 7) * dt));
   if (Math.abs(camera.fov - C.fov) > 0.01) { camera.fov = C.fov; camera.updateProjectionMatrix(); }
   const eye = THREE.MathUtils.lerp(CAM.eye, CAM.crouchEye, P.crouch);
   if (C.first) {
@@ -648,7 +753,8 @@ function shotFinish() {
 renderer.setAnimationLoop(frame);
 function frame(now) {
   if (!running) return;
-  const ms = now - last; last = now; const dt = window.__fpsPaused ? 0 : Math.min(ms / 1000, 0.1); tNow += dt; fpsEma += (Math.min(ms, 100) - fpsEma) * 0.05;
+  const ms = now - last; last = now; const dt = window.__fpsPaused ? 0 : Math.min(ms / 1000, 0.1);
+  if (!window.__fpsPaused) { const was = quality.drs; quality.tick(ms); if (quality.drs !== was && Q.has('perf')) console.warn(`[drs] ${was.toFixed(2)} -> ${quality.drs.toFixed(2)} ema ${quality.ema.toFixed(1)} ms`); } tNow += dt; fpsEma += (Math.min(ms, 100) - fpsEma) * 0.05;
   if (DEBUG) renderer.info.reset();
   // time of day: [ ] scrub (hold), slider, T = auto
   const sc = (keys.has('BracketRight') ? 1 : 0) - (keys.has('BracketLeft') ? 1 : 0);
@@ -657,9 +763,12 @@ function frame(now) {
   autoDrive(dt); stepPlayer(dt); stepCamera(dt); state.player.pos[0] = P.x; state.player.pos[1] = P.y; state.player.pos[2] = P.z;
   stepCreatures(dt, tNow);
   { const cp = camera.position, jump = Math.hypot(cp.x - fieldCam.x, cp.z - fieldCam.z) > 24; ground.update(cp.x, cp.z, jump ? 1e9 : 8); if (jump || ground.dirty) { fieldCam.x = cp.x; fieldCam.z = cp.z; }
-    cover?.update(cp, P, 1, dt); if (C.free) { const wf = C.free.fov || 62; if (camera.fov !== wf) { camera.fov = wf; camera.updateProjectionMatrix(); } } }
+    scatter.update(cp); cover?.update(cp, P, 1, dt); if (C.free) { const wf = C.free.fov || 62; if (camera.fov !== wf) { camera.fov = wf; camera.updateProjectionMatrix(); } } }
+  const benchT = bench ? performance.now() : 0;
   updateEnv(state.time.hour); mm.update(dt, tNow); live?.update(dt); live?.applyShake(tNow); fps?.update(dt); demoLights(); R.draw(dt); fps?.drawViewmodel();
-  if (SHOT && shotArmed && ++shotFrames === 40) shotFinish();
+  if (bench && shotArmed && shotFrames >= 60) { const gl = renderer.getContext(); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, benchPx); bench.push(performance.now() - benchT); }
+  if (bench && shotFrames === num('warm', 40) - 1) { const s = [...bench].sort((a, b) => a - b); console.warn(`[bench] frames ${s.length} mean ${(s.reduce((a, b) => a + b, 0) / s.length).toFixed(2)} median ${s[s.length >> 1].toFixed(2)} p95 ${s[Math.floor(s.length * 0.95)].toFixed(2)} ms`); }
+  if (SHOT && shotArmed && ++shotFrames === num('warm', 40)) shotFinish();
   if (DEBUG && ((tNow * 4) | 0) !== (((tNow - dt) * 4) | 0)) { const r = renderer.info; dbgEl.textContent = `${(1000 / fpsEma).toFixed(0)} fps  ${fpsEma.toFixed(1)} ms\n${quality.gpu}\ncalls ${r.render.calls}  tris ${(r.render.triangles / 1000).toFixed(0)}k  tex ${r.memory.textures}\ntier ${quality.preset}  hour ${state.time.hour.toFixed(2)}${cover ? '\n' + cover.summary() : ''}`; }
 }
 
@@ -667,10 +776,24 @@ if (!CALM) { setMsg('waking the creatures...'); try { live = await initCreatures
 // FPS micro v1 (src/fps): gun, shooting, minimal day loop. First person is the default; ?tp keeps the third-person camera, ?nogame disables the layer.
 const stepWorld = (dt) => { tNow += dt; stepPlayer(dt); stepCamera(dt); camera.updateMatrixWorld(true); mm.update(dt, tNow); live?.update(dt); fps?.update(dt); };
 if (!Q.has('tp')) setFirstPerson(true);
-if (!Q.has('nogame') && !Q.has('tp') && svReal) fps = initFps({ scene, camera, renderer, state, bus, Q, C, P, vm, vmHolder, vmS, vmWeapons, VM_POSE, canvas, heightAt, KING, getLive: () => live, setHour: (h) => window.__demo?.setHour(h), setAim: (v) => { aiming = !!v; }, tune: (r) => tuneObject(r, 'metal', { inPlace: false, cast: false }) });
+if (!Q.has('nogame') && !Q.has('tp') && svReal) fps = initFps({ scene, camera, renderer, state, bus, Q, C, P, vm, vmHolder, vmS, vmWeapons, VM_POSE, canvas, heightAt, KING, getLive: () => live, audio, placed, colliders, occluders: scatter.occluders, paths: layout.paths, setHour: (h) => window.__demo?.setHour(h), setAim: (v) => { aiming = !!v; }, setQuality: (n) => { quality.set(n); $('q').value = n; }, tune: (r) => tuneObject(r, 'metal', { inPlace: false, cast: false }) });
 buildViews();
 if (Q.has('view')) gotoView(+Q.get('view'));
 if (Q.has('cam')) gotoGround(Q.get('cam'));
+// ?perf phases "w:<part>": switch one world cost off (src/fps/perf.js); returns the undo
+window.__perfWorld = (part) => {
+  const rg = W.visual.shadows, cu = R.cloudUniforms;
+  if (part === 'ao') { ao.set(false); return aoSync; }
+  if (part === 'ground' || part === 'cast') { const h = []; if (part === 'cast') for (const c of rg.root.children) { if (c.visible) { c.visible = false; h.push(c); } } else scene.traverse((o) => { if (o.isMesh && o.visible && /ground|terrain/i.test(o.name)) { o.visible = false; h.push(o); } }); return () => h.forEach((o) => { o.visible = true; }); }
+  if (part === 'props') { const h = []; for (const v of placed.values()) { v.root.visible = false; h.push(v.root); } return () => h.forEach((o) => { o.visible = true; }); }
+  if (part === 'scatter') { const h = []; scene.traverse((o) => { if (o.isMesh && o.visible && /scatter|rubble/.test(o.name)) { o.visible = false; h.push(o); } }); const u = scatter.update; scatter.update = () => {}; return () => { h.forEach((o) => { o.visible = true; }); scatter.update = u; }; }
+  if (part === 'smdraw') { const f = rg.render; rg.render = () => {}; return () => { rg.render = f; }; }
+  if (part === 'sm') { rg.enabled = false; return () => { rg.enabled = true; }; }
+  if (part === 'grass') { cover?.setEnabled(false); return () => cover?.setEnabled(true); }
+  if (part === 'clouds') { const n = cu.uCloud1.value.w; cu.uCloud1.value.w = 8; return () => { cu.uCloud1.value.w = n; }; }
+  if (part === 'bloom') { const p = R.post.composer.passes; const i = p.length - 1; const e = p[i]; e.enabled = false; p[i - 1].renderToScreen = true; return () => { e.enabled = true; p[i - 1].renderToScreen = false; }; }
+  if (part === 'res') { quality.drs = 0.8; quality.apply(); return () => { quality.drs = 1; quality.apply(); }; }
+};
 // capture options for the player (scripts/shot.mjs --extra): cyaw/cpitch/cdist orbit camera, byaw body yaw, fp=1 first person, pose=... (see POSE), clip=<UAL clip>&ct=<0..1> raw clip pose, wpn=0|1|2
 if (Q.has('cyaw')) { releaseFree(); C.yaw = +Q.get('cyaw'); C.pitch = num('cpitch', -0.1); C.dist = num('cdist', 3.6); C.free = null; }
 if (Q.has('bx') || Q.has('bz')) { P.x = num('bx', P.x); P.z = num('bz', P.z); P.y = heightAt(P.x, P.z); body.position.set(P.x, P.y, P.z); } // capture: body position
@@ -687,14 +810,18 @@ if (Q.has('aimcam') || Q.has('fp') || POSE) { for (let i = 0; i < 120; i++) step
 // capture: ?simt=<s>[&away=1] fast-forwards the live creatures (the player looks away if `away`, so unseen-advance can be shown), then restores the view
 if (live && Q.has('simt')) { const n = Math.round(+Q.get('simt') * 30), y0 = C.yaw, p0 = C.pitch; for (let i = 0; i < n; i++) { if (Q.has('away')) { C.yaw = y0 + Math.PI; } tNow += 1 / 30; stepPlayer(1 / 30); stepCamera(1 / 30); mm.update(1 / 30, tNow); live.update(1 / 30); } C.yaw = y0; C.pitch = p0; for (let i = 0; i < 4; i++) { stepCamera(1 / 30); mm.update(1 / 30, tNow); } }
 if (fps && (Q.has('fpsdbg') || Q.has('fpscap'))) fps.capture(Q.get('fpsdbg') || Q.get('fpscap'), stepWorld);
+// capture: ?tapv=<n> presses V n times in the running game (first/third person check)
+if (Q.has('tapv')) for (let i = 0; i < +Q.get('tapv'); i++) { dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyV' })); dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyV' })); for (let j = 0; j < 90; j++) { if (Q.has('tapw')) keys.add('KeyW'); stepPlayer(1 / 60); stepCamera(1 / 60); } }
 // debug/capture handle: stop() halts all rendering (GPU rule), start() resumes
 window.__demo = {
   ctx, placed, skipped, dyn: dynamicRigs, body, VIEWS, colourReport, P, C, gotoView,
   stop() { running = false; renderer.setAnimationLoop(null); },
   start() { if (running) return; running = true; last = performance.now(); renderer.setAnimationLoop(frame); },
   fps, live: () => live, look(yaw, pitch) { C.yaw = yaw; if (pitch != null) C.pitch = pitch; }, tp(x, z) { P.x = x; P.z = z; P.y = heightAt(x, z); },
-  grass: () => cover?.summary(), cover, ground, setAim(v) { aiming = !!v; }, setWeapon, LOOK,
+  birches, grass: () => cover?.summary(), cover, ground, setAim(v) { aiming = !!v; }, setWeapon, LOOK,
   setHour(h) { state.time.hour = h; hourEl.value = h; clockEl.textContent = fmtClock(h); },
 };
 console.info('[demo] placed:', [...placed.keys()].join(', '), '| creatures:', dynamicRigs.map((d) => d.kind).join(', '), '| skipped (no real asset):', skipped.join(', ') || 'none');
+setMsg('opening the field book...');
+if (fps) await Promise.race([fps.ready, new Promise((r) => setTimeout(r, 15000))]).catch((e) => console.warn('[demo] ready', e)); // the title is up before the page is uncovered
 $('load').style.opacity = 0; setTimeout(() => { $('load').remove(); shotArmed = true; }, 1000);

@@ -10,6 +10,7 @@ import * as THREE from 'three';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { patchStandard } from '../world/shaderlib.js';
 import { GROUND_GLSL, FIELD_GLSL, OBJ_MAX } from './ground.js';
+import { CAMP } from './dressing.js'; // read at build time of the shaders only (the two modules import each other)
 
 const TAU = Math.PI * 2;
 function rngf(seed) { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
@@ -79,9 +80,9 @@ uniform vec4 uCovS;      // x scale min, y scale max, z pool kind (0 blade, 1 ro
 uniform vec4 uPlayer;    // xz = player, w = push strength
 uniform sampler2D uPhGrass; uniform sampler2D uPhSoil;
 attribute vec2 aCell; attribute vec4 aRnd;
-varying vec3 vCol; varying vec4 vInfo; varying vec3 vPN; varying vec2 vUvR;
+varying vec3 vCol; varying vec4 vInfo; varying vec3 vPN; varying vec2 vUvR; varying vec3 vUp;
 `;
-const FRAG_HEAD = 'varying vec3 vCol; varying vec4 vInfo; varying vec3 vPN; varying vec2 vUvR;\n';
+const FRAG_HEAD = 'varying vec3 vCol; varying vec4 vInfo; varying vec3 vPN; varying vec2 vUvR; varying vec3 vUp;\n';
 const BLADE_HEAD = 'attribute vec3 aSide; attribute vec4 aBlade;\n';
 const PLACE = /* glsl */`
 vec2 cCell = floor(cameraPosition.xz / uCov.x), cBase = cCell - uCov.y * 0.5;
@@ -93,7 +94,7 @@ float gObjEx = 1.0;
 for (int i = 0; i < ${OBJ_MAX}; i++) {
   vec4 o = uObj[i]; if (o.z <= 0.0) continue;
   float od = length(gP - o.xy);
-  float pad = uCovS.w < 2.0 ? (o.z * 1.15 + 0.24) : (o.z * 1.04 + 0.14);
+  float pad = uCovS.w < 2.0 ? (o.z * 0.72 + 0.05) : (o.z * 0.8 + 0.05);
   float fw = uCovS.w < 2.0 ? 0.45 : 0.18;
   gObjEx *= smoothstep(pad, pad + fw, od);
 }
@@ -101,7 +102,9 @@ float gDens = (uCovS.w < 2.0 ? gF.g : gF.a) * gObjEx;
 float gVis = step(aRnd.z, gDens * uCov.w) * step(0.01, gObjEx);
 float gFade = 1.0 - smoothstep(uCov.z * 0.74, uCov.z, gDist + (aRnd.w - 0.5) * uCov.z * 0.1);
 float gR5 = h12(aRnd.xy * 91.7 + aRnd.zw), gR6 = h12(aRnd.wz * 57.3 + aRnd.xy);
-float gSc = mix(uCovS.x, uCovS.y, gR6) * gVis * gFade * smoothstep(0.5, 2.6, length(gP - cameraPosition.xz));  // nothing grows into the lens
+float gSc = mix(uCovS.x, uCovS.y, gR6) * gVis * gFade * smoothstep(0.5, uCov.z < 10.0 ? 1.0 : 2.6, length(gP - cameraPosition.xz));  // nothing tall grows into the lens
+vUp = vec3(0.0, 1.0, 0.0);
+if (gSc > 1e-3 && uCovS.w < 2.0) vUp = normalize(vec3(gF.r - fieldAt(gP + vec2(1.5, 0.0)).r, 1.5, gF.r - fieldAt(gP + vec2(0.0, 1.5)).r));
 float gAng = gR5 * 6.2831853; mat2 gRot = mat2(cos(gAng), sin(gAng), -sin(gAng), cos(gAng));
 `;
 function bladeVS() {
@@ -110,8 +113,8 @@ function bladeVS() {
     vNormal: /* glsl */`
 ${PLACE}
 float gT = aBlade.x;
-float gHv = mix(0.78, 1.25, gR5);
-vec3 gL = position + aSide * (1.0 + gDist * 0.035);
+float gHv = mix(0.75, 1.25, gR5) * mix(0.55, 1.3, smoothstep(0.15, 1.0, gDens));      // drift cores stand tall, open ground stays short
+vec3 gL = position + aSide * (1.0 + gDist * 0.06);
 vec2 gXZ = gRot * gL.xz * gSc; float gY = gL.y * gSc * gHv;
 float gBend = gT * gT * (aBlade.w > 1.5 ? 0.0 : 1.0);
 float gGust = 0.5 + 0.5 * sin(dot(gP, uWind.xy) * 0.23 - uWind.w * 1.35 + sin(gP.y * 0.07) * 2.0);
@@ -125,11 +128,11 @@ vec2 gN2 = gRot * normal.xz; vec3 objectNormal = normalize(vec3(gN2.x, normal.y,
 float gMv = fbm2(gP * 0.0065 + 31.0), gMv2 = fbm2(gP * 0.0021 + 5.0);
 vec3 gGr = textureLod(uPhGrass, gP * 0.62, 2.0).rgb, gSo = textureLod(uPhSoil, gP * 0.27, 3.0).rgb;
 float gLum = dot(gGr, vec3(0.299, 0.587, 0.114));
-vec3 gBase = mix(vec3(0.40, 0.31, 0.16), vec3(0.60, 0.49, 0.27), clamp(gLum * 3.0, 0.0, 1.0)) * mix(vec3(0.94, 0.9, 0.8), vec3(1.1, 1.06, 0.94), gMv);
+vec3 gBase = mix(vec3(0.46, 0.30, 0.085), vec3(0.76, 0.55, 0.19), clamp(gLum * 3.0, 0.0, 1.0)) * mix(vec3(0.94, 0.9, 0.8), vec3(1.1, 1.06, 0.94), gMv);
 gBase = mix(gBase, gSo * vec3(1.0, 0.82, 0.5), 0.1) * mix(0.72, 1.1, smoothstep(0.32, 0.66, gMv));
 gBase = mix(gBase, gBase * vec3(0.78, 0.9, 0.56), smoothstep(0.52, 0.74, gMv2) * 0.8);   // olive patches
 float gTn = aBlade.z;
-vec3 gBleach = vec3(0.70, 0.58, 0.32), gBrown = vec3(0.30, 0.21, 0.10), gOlive = vec3(0.36, 0.38, 0.17);
+vec3 gBleach = vec3(0.90, 0.76, 0.42), gBrown = vec3(0.34, 0.17, 0.045), gOlive = vec3(0.34, 0.36, 0.10);
 vec3 gBlade = gBase * mix(0.78, 1.18, gTn);
 gBlade = mix(gBlade, gBleach, smoothstep(0.7, 0.98, fract(gTn * 7.31)) * 0.32);
 gBlade = mix(gBlade, gBrown, smoothstep(0.7, 0.98, fract(gTn * 3.77)) * 0.55);
@@ -155,7 +158,7 @@ vec3 gLocal = vec3(gP.x + gW.x, gF.r + gW.y * mix(0.7, 1.0, gR6) + gSz * 0.12 - 
 if (gSz < 1e-3) gLocal = vec3(0.0, -1e4, 0.0);
 vec3 gNn = gTm * normal; gNn.xz = gRot * gNn.xz; vec3 objectNormal = normalize(gNn);
 vPN = objectNormal;
-vUvR = uv * 0.33 + aRnd.xy * 7.0;
+vUvR = aRnd.xy * 7.0;
 vInfo = vec4(aRnd.w, gF.b, gR5, 0.0);
 vCol = vec3(1.0);
 `,
@@ -163,93 +166,265 @@ vCol = vec3(1.0);
   };
 }
 const BLADE_F = /* glsl */`
-vec3 bc = vCol;
 float tt = vInfo.x;
-float shade = mix(0.3, 1.0, smoothstep(0.0, 0.62, tt)) * mix(1.0, 0.7, 1.0 - vInfo.y);
-bc *= shade;
-bc = mix(bc, bc * vec3(1.14, 1.08, 0.9), smoothstep(0.6, 1.0, tt) * 0.7);
-if (vInfo.z > 1.5) bc = vec3(0.17, 0.125, 0.075) * mix(0.7, 1.4, vCol.r);              // twig: dark dry wood
-else if (vInfo.z > 0.5) bc = mix(bc, vec3(0.62, 0.5, 0.26) * 1.05, 0.55);                // seed head
-bc *= vec3(1.1, 0.98, 0.74);
-diffuseColor.rgb = max(bc * 0.8, vec3(0.0));
+vec3 bc = mix(vCol * vec3(0.34, 0.27, 0.2), vCol, smoothstep(0.0, 0.6, tt)) * mix(1.0, 0.72, 1.0 - vInfo.y);   // dark warm root -> straw body
+bc = mix(bc, bc * vec3(1.35, 1.3, 1.12), smoothstep(0.55, 1.0, tt));                                            // bleached tip
+if (vInfo.z > 1.5) bc = vec3(0.17, 0.11, 0.06) * mix(0.7, 1.4, vCol.r);                 // twig: dark dry wood
+else if (vInfo.z > 0.5) bc = mix(bc, vec3(0.78, 0.55, 0.2), 0.6);                       // seed head
+diffuseColor.rgb = max(bc * 0.82, vec3(0.0));
 `;
-const BLADE_N = 'vec3 cvN = normalize(mix(vec3(0.0, 1.0, 0.0), vPN * faceDirection, 0.34)); normal = normalize((viewMatrix * vec4(cvN, 0.0)).xyz);\n';
+const BLADE_N = 'vec3 cvN = normalize(mix(vUp, vPN * faceDirection, 0.34)); normal = normalize((viewMatrix * vec4(cvN, 0.0)).xyz);\n';
 const BLADE_END = /* glsl */`
 {
   vec3 cvV = normalize(cameraPosition - vWPos);
-  float cvB = pow(clamp(dot(-cvV, uSunDirW), 0.0, 1.0), 2.5) * (0.25 + 0.75 * vInfo.x);
-  reflectedLight.directDiffuse += diffuseColor.rgb * uSunCol * cvB * 0.8 * sunVis * (vInfo.z > 1.5 ? 0.0 : 1.0);
+  float cvB = (pow(clamp(dot(-cvV, uSunDirW), 0.0, 1.0), 2.5) + 0.1) * (0.25 + 0.75 * vInfo.x);
+  reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1.0, 0.86, 0.55) * uSunCol * cvB * 0.65 * sunVis * (vInfo.z > 1.5 ? 0.0 : 1.0);
   reflectedLight.indirectDiffuse *= mix(0.55, 1.0, smoothstep(0.0, 0.45, vInfo.x));
 }`;
 const ROCK_F = /* glsl */`
-vec3 rc = texture2D(uPhRock, vUvR).rgb;
+// world-space projections: the icosphere's spherical uv wraps inside one triangle ring and printed swirling stripes
+vec3 rw = pow(abs(vPN), vec3(4.0)); rw /= rw.x + rw.y + rw.z;
+vec3 rc = texture2D(uPhRock, vWPos.xz * 0.9 + vUvR).rgb * rw.y + texture2D(uPhRock, vWPos.zy * 0.9 + vUvR).rgb * rw.x + texture2D(uPhRock, vWPos.xy * 0.9 + vUvR).rgb * rw.z;
 float rl = dot(rc, vec3(0.299, 0.587, 0.114));
 rc = mix(vec3(rl), rc, 0.55);
-vec3 rtint = mix(vec3(0.86, 0.80, 0.68), vec3(1.02, 0.98, 0.9), fract(vInfo.z * 17.0));
+vec3 rtint = mix(vec3(1.15, 1.04, 0.84), vec3(1.5, 1.42, 1.22), fract(vInfo.z * 17.0));
 rc *= rtint * mix(0.8, 1.45, vInfo.x);
 rc = mix(rc, vec3(0.30, 0.24, 0.15), 0.18 * smoothstep(0.7, 1.0, vInfo.x));
 rc *= mix(0.55, 1.0, smoothstep(0.1, 0.55, vWPos.y - fieldAt(vWPos.xz).r));            // dirt/AO at the base
 diffuseColor.rgb = rc * mix(0.7, 1.0, vInfo.y);
 `;
 const ROCK_N = /* glsl */`
-{ vec3 nb = vnd(vWPos.xz * 34.0 + vWPos.y * 21.0) * 2.0 - 1.0; normal = normalize(normal + (viewMatrix * vec4(nb.yzx * 0.18, 0.0)).xyz); }
+{ vec2 na = vnd(vWPos.xz * 34.0).yz, nc = vnd(vWPos.xy * 29.0 + vWPos.z * 3.0).yz; normal = normalize(normal + (viewMatrix * vec4(vec3(na.x + nc.x, nc.y, na.y) * 0.07, 0.0)).xyz); }
 `;
-const ROCK_END = 'reflectedLight.indirectDiffuse *= mix(0.6, 1.0, vInfo.y);\n';
+// under a low sun the violet sky fill turned pale stone lilac: take most of the hue out of the sky light on stone (nothing changes above ~15 degrees)
+export const STONE_DAWN = '{ float sdk = 0.85 * (1.0 - smoothstep(0.03, 0.27, uSunDirW.y)); reflectedLight.indirectDiffuse = mix(reflectedLight.indirectDiffuse, vec3(dot(reflectedLight.indirectDiffuse, vec3(0.3, 0.6, 0.1))), sdk); reflectedLight.directDiffuse = mix(reflectedLight.directDiffuse, vec3(dot(reflectedLight.directDiffuse, vec3(0.3, 0.6, 0.1))), sdk); }\n';
+const ROCK_END = 'reflectedLight.indirectDiffuse *= mix(0.6, 1.0, vInfo.y);\n' + STONE_DAWN;
+
+/* ------------------------------------------------------------------ painted clump cards (wheat / wildflower atlases, 2x2 cells) */
+function cardGeo() {
+  const pos = [], uv = [], nrm = [], idx = []; let v0 = 0;
+  for (let q = 0; q < 3; q++) {
+    const a = q / 3 * Math.PI + 0.3, cx = Math.cos(a), cz = Math.sin(a);
+    for (const y of [0, 0.55, 1]) for (const x of [-0.5, 0.5]) { pos.push(cx * x, y, cz * x); uv.push(x + 0.5, y); nrm.push(-cz, 0, cx); }
+    for (let s = 0; s < 2; s++) { const i = v0 + s * 2; idx.push(i, i + 1, i + 2, i + 1, i + 3, i + 2); }
+    v0 += 6;
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3)); g.setIndex(idx); return g;
+}
+function cardVS(flowers) {
+  return {
+    vHead: COV_HEAD,
+    vNormal: /* glsl */`
+${PLACE}
+float gDrift = ${flowers ? 'smoothstep(0.62, 0.76, vn(gP * 0.085 + 11.0)) * smoothstep(0.06, 0.4, gDens)' : 'smoothstep(0.35, 0.85, gDens) * smoothstep(0.16, 0.5, vn(gP * 0.11 + 4.0))'};
+float gH = mix(uCovS.x, uCovS.y, gR6) * (0.6 + 0.75 * fract(aRnd.w * 17.0) * fract(aRnd.w * 17.0) + 0.25 * vn(gP * 0.16)) * step(aRnd.z, gDrift * uCov.w * smoothstep(12.5, 15.5, length(gP - vec2(${CAMP.x.toFixed(1)}, ${CAMP.z.toFixed(1)})))) * step(0.01, gObjEx) * gFade * smoothstep(1.4, 3.6, length(gP - cameraPosition.xz));
+float gFar = smoothstep(18.0, 60.0, gDist);
+float gWid = gH * (0.85 + 1.5 * gFar) * mix(0.6, 1.3, fract(aRnd.w * 41.0));                                     // far cards spread wider: continuous coverage with few instances
+vec2 gXZ = gRot * position.xz * gWid; float gY = position.y * gH;
+float gBend = position.y * position.y;
+float gGust = 0.5 + 0.5 * sin(dot(gP, uWind.xy) * 0.23 - uWind.w * 1.35 + sin(gP.y * 0.07) * 2.0);
+vec2 gSway = uWind.xy * (0.04 + 0.2 * gGust * (0.4 + uWind.z)) * gH * gBend + gRot * vec2(0.0, (aRnd.w - 0.5) * 0.2) * gH * position.y;
+vec2 gDp = gP - uPlayer.xz; float gPd = length(gDp); float gPush = (1.0 - smoothstep(0.1, 1.3, gPd)) * uPlayer.w;
+gSway += gDp / max(gPd, 0.05) * gPush * 0.6 * gH * gBend + (vec2(fract(aRnd.z * 57.0), fract(aRnd.z * 131.0)) - 0.5) * 0.55 * gH * position.y;   // every clump leans its own way
+vec3 gLocal = vec3(gP.x + gXZ.x + gSway.x, gF.r + gY - 0.05, gP.y + gXZ.y + gSway.y);
+if (gH < 1e-3) gLocal = vec3(0.0, -1e4, 0.0);
+vec3 objectNormal = vec3(0.0, 1.0, 0.0); vPN = objectNormal;
+float gCell = floor(gR5 * 3.999);
+float gU = fract(gR6 * 7.0) > 0.5 ? 1.0 - uv.x : uv.x;
+vUvR = vec2((gU + mod(gCell, 2.0)) * 0.5, (uv.y * 0.996 + 0.002 + 1.0 - floor(gCell * 0.5)) * 0.5);
+vInfo = vec4(uv.y, gF.b, gFar, 0.0);
+vCol = mix(vec3(0.86, 0.76, 0.62), vec3(1.08, 1.02, 0.88), fract(gR5 * 13.0)) * mix(0.82, 1.08, vn(gP * 0.05));
+`,
+    vBegin: 'vec3 transformed = gLocal;\n',
+  };
+}
+const CARD_F = /* glsl */`
+vec4 ct = texture(uCard, vUvR, -0.6);
+if (ct.a < mix(0.5, 0.28, vInfo.z)) discard;
+vec3 bc = ct.rgb * vCol; bc = mix(vec3(dot(bc, vec3(0.3, 0.6, 0.1))), bc, 0.78) * vec3(0.98, 0.84, 0.40);
+bc *= mix(vec3(0.3, 0.25, 0.2), vec3(1.0), smoothstep(0.0, 0.62, vInfo.x)) * mix(0.75, 1.0, vInfo.y);
+diffuseColor.rgb = bc * 0.78;
+`;
+const CARD_N = 'normal = normalize((viewMatrix * vec4(normalize(vUp), 0.0)).xyz);\n';
+const CARD_END = /* glsl */`
+{
+  vec3 cvV = normalize(cameraPosition - vWPos);
+  float cvB = (pow(clamp(dot(-cvV, uSunDirW), 0.0, 1.0), 4.0) + 0.1) * vInfo.x;
+  reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1.0, 0.86, 0.55) * uSunCol * cvB * 0.28 * sunVis;
+}`;
+
+// quest spots the wheat leaves open: the Sign, the monolith foot, the ridge viewpoint, the skull
+const WHEAT_CLEAR = [[424, -512, 5], [410, -460, 7], [440, -591, 4], [443, -632, 9]];
+/* ------------------------------------------------------------------ ?flora=2 wheat: modelled stalk groups near, sparse billboard groups far (tools/flora) */
+const WHEAT_FIELD = /* glsl */`
+// one field function for every ring: uneven drifts with thin, short edges and open gaps
+float wF = vn(gP * 0.055) * 0.62 + vn(gP * 0.17 + 7.0) * 0.28 + vn(gP * 0.61 + 3.0) * 0.10;
+float wDrift = smoothstep(0.43, 0.57, wF) * smoothstep(0.10, 0.55, gDens);        // thick patches, clear ground between them
+float wClear = smoothstep(12.5, 15.5, length(gP - vec2(${CAMP.x.toFixed(1)}, ${CAMP.z.toFixed(1)})));
+${WHEAT_CLEAR.map(([x, z, r]) => `wClear *= smoothstep(${r.toFixed(1)}, ${(r + 3).toFixed(1)}, length(gP - vec2(${x.toFixed(1)}, ${z.toFixed(1)})));`).join('\n')}
+float wOn = step(aRnd.z, wDrift * 2.4) * wClear * step(0.01, gObjEx);
+// heights roll in swells across a patch and fall off at its edges
+float wTall = min(mix(0.42, 0.95, smoothstep(0.0, 0.8, wDrift)) * (0.68 + 0.52 * smoothstep(0.22, 0.78, vn(gP * 0.16 + 2.0))) * mix(0.88, 1.12, gR6), 1.02);
+float wD = gDist + (aRnd.w - 0.5) * 2.5;
+float wH = wTall * wOn * gFade * smoothstep(uWL.x, uWL.y, wD) * (1.0 - smoothstep(uWL.z, uWL.w, wD));
+// the wind as a large moving swell: the field leans and brightens in rolling bands
+float wSw = swell(gP);
+vec2 wSway = uWind.xy * (0.05 + (wSw - 0.4) * (0.22 + 0.5 * uWind.z));
+vec2 gDp = gP - uPlayer.xz; float gPd = length(gDp); float gPush = (1.0 - smoothstep(0.15, 1.3, gPd)) * uPlayer.w;
+wSway += gDp / max(gPd, 0.05) * gPush * 0.55;
+vec3 wTint = mix(vec3(0.93, 0.92, 0.86), vec3(1.07, 1.03, 0.93), fract(gR5 * 13.0)) * (0.86 + 0.28 * wSw);
+wTint = mix(wTint, wTint * vec3(0.80, 0.93, 0.84), smoothstep(0.60, 0.80, vn(gP * 0.045 + 21.0)));   // grey-green patches
+`;
+function wheatVS() {
+  return {
+    vHead: COV_HEAD + 'uniform vec4 uWL; attribute vec4 aCol;\n',
+    vNormal: /* glsl */`
+${PLACE}
+${WHEAT_FIELD}
+vec3 wq = position; wq.xz = gRot * wq.xz * 1.18;
+float wBend = aCol.a;
+float wFl = sin(uTime * 2.6 + aRnd.w * 40.0 + position.x * 9.0) * 0.012 * wBend;
+vec3 gLocal = vec3(gP.x + wq.x + (wSway.x + wFl) * wBend * wH, gF.r + wq.y * wH * (1.0 - 0.45 * gPush) * smoothstep(0.2, 0.9, gDist) - length(wSway) * 0.3 * wBend * wH - 0.02, gP.y + wq.z + (wSway.y + wFl) * wBend * wH);
+if (wH < 0.03) gLocal = vec3(0.0, -1e4, 0.0);
+vec2 wN = gRot * normal.xz; vec3 objectNormal = normalize(vec3(wN.x, normal.y, wN.y)); vPN = objectNormal;
+vUp = normalize(vec3(gF.r - fieldAt(gP + vec2(1.5, 0.0)).r, 1.5, gF.r - fieldAt(gP + vec2(0.0, 1.5)).r));
+vCol = aCol.rgb * wTint; vUvR = uv;
+vInfo = vec4(clamp(position.y / 1.1, 0.0, 1.0), gF.b, 0.0, 0.0);
+`,
+    vBegin: 'vec3 transformed = gLocal;\n',
+  };
+}
+function wheatCardVS() {
+  return {
+    vHead: COV_HEAD + 'uniform vec4 uWL;\n',
+    vNormal: /* glsl */`
+${PLACE}
+${WHEAT_FIELD}
+float gFar = smoothstep(18.0, 60.0, gDist);
+vec2 wToC = (cameraPosition.xz - gP) / max(gDist, 1e-3), wR = vec2(wToC.y, -wToC.x);
+float wW = 1.4 * mix(0.85, 1.2, fract(aRnd.w * 41.0)) * (1.0 + 0.55 * gFar);
+float wB = position.y * position.y;
+vec2 wXZ = gP + wR * position.x * wW + wSway * wB * wH + wToC * (fract(gR6 * 9.0) - 0.5) * position.y * 0.3;
+vec3 gLocal = vec3(wXZ.x, gF.r + position.y * 1.4 * wH - length(wSway) * 0.3 * wB * wH - 0.04, wXZ.y);
+if (wH < 0.03) gLocal = vec3(0.0, -1e4, 0.0);
+vec3 objectNormal = vec3(0.0, 1.0, 0.0); vPN = objectNormal;
+vUp = normalize(vec3(gF.r - fieldAt(gP + vec2(1.5, 0.0)).r, 1.5, gF.r - fieldAt(gP + vec2(0.0, 1.5)).r));
+float wK = floor(gR5 * 7.999), wU = fract(gR6 * 7.0) > 0.5 ? 1.0 - uv.x : uv.x;
+vUvR = vec2((mod(wK, 4.0) + clamp(wU, 0.004, 0.996)) / 4.0, (floor(wK / 4.0) + clamp(1.0 - uv.y, 0.004, 0.996)) / 2.0);
+vCol = wTint;
+vInfo = vec4(uv.y, gF.b, gFar, 0.0);
+`,
+    vBegin: 'vec3 transformed = gLocal;\n',
+  };
+}
+const WHEAT_F = (card) => /* glsl */`
+vec4 ct = texture(uCard, vUvR, ${card ? '-0.5' : '-0.3'});
+{ vec2 dx = dFdx(vUvR) * vec2(textureSize(uCard, 0)), dy = dFdy(vUvR) * vec2(textureSize(uCard, 0)); float mip = max(0.0, 0.5 * log2(max(dot(dx, dx), dot(dy, dy))));
+  if (ct.a * (1.0 + mip * ${card ? '0.22' : '0.3'}) < ${card ? 'mix(0.45, 0.3, vInfo.z)' : '0.4'}) discard; }
+vec3 bc = min(ct.rgb * vCol, vec3(0.86));
+bc *= mix(0.6, 1.0, smoothstep(0.02, 0.6, vInfo.x)) * mix(0.75, 1.0, vInfo.y);   // the stand shades itself toward the ground
+diffuseColor.rgb = bc * mix(vec3(0.76, 0.60, 0.42), vec3(0.88, 0.68, 0.47), smoothstep(0.4, 0.9, vInfo.x));   // straw gold: neither bleached white nor the King's saffron
+`;
+const WHEAT_N = 'vec3 cvN = mix(vUp, vPN * faceDirection, 0.5); cvN.y += 0.35; normal = normalize((viewMatrix * vec4(cvN, 0.0)).xyz);\n';
+const WHEAT_END = /* glsl */`
+{ // the ears pass the light only when the sun really is behind them
+  vec3 cvV = normalize(cameraPosition - vWPos);
+  float cvB = pow(clamp(dot(-cvV, uSunDirW), 0.0, 1.0), 6.0) * smoothstep(0.35, 0.9, vInfo.x);
+  reflectedLight.directDiffuse += diffuseColor.rgb * vec3(1.0, 0.84, 0.5) * uSunCol * cvB * 0.55 * sunVis;
+}`;
+function wheatCardGeo() {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, 0, 0, 0.5, 0, 0, -0.5, 0.55, 0, 0.5, 0.55, 0, -0.5, 1, 0, 0.5, 1, 0], 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 0.55, 1, 0.55, 0, 1, 1, 1], 2));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(Array(6).fill([0, 0, 1]).flat(), 3)); g.setIndex([0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4]); return g;
+}
+const WHEAT_TIER = { low: 0.35, medium: 0.6, high: 1, ultra: 1 };
 
 /* ------------------------------------------------------------------------------------------------ the cover */
-export function createCover({ renderer, ground, ph, scene }) {
+export function createCover({ renderer, ground, ph, scene, cards, flora = null }) {
   const group = new THREE.Group(); group.name = 'ground_cover'; scene.add(group);
   const Gu = ground.uniforms, pools = [], R = rngf(1234);
   const uPlayer = { value: new THREE.Vector4(0, 0, 0, 0) };
   const sharedU = { ...Gu, uPhGrass: { value: ph.grass }, uPhSoil: { value: ph.soil }, uPhRock: { value: ph.rock }, uPlayer };
 
-  function makePool(name, geo, { cell, grid, K, fade, scale, kind, dens = 1, bladesPer = 1, fragTris = 0 }) {
+  function makePool(name, geo, { cell, grid, K, fade, scale, kind, dens = 1, bladesPer = 1, tex = null, flowers = false }) {
     const cells = grid * grid, M = cells * K, aCell = new Float32Array(M * 2), aRnd = new Float32Array(M * 4), rr = rngf(Math.floor(R() * 1e9));
     for (let i = 0; i < M; i++) { const c = i % cells; aCell[i * 2] = c % grid; aCell[i * 2 + 1] = Math.floor(c / grid); aRnd[i * 4] = rr(); aRnd[i * 4 + 1] = rr(); aRnd[i * 4 + 2] = rr(); aRnd[i * 4 + 3] = rr(); }
     const g = new THREE.InstancedBufferGeometry(); g.index = geo.index; for (const k in geo.attributes) g.setAttribute(k, geo.attributes[k]);
-    g.setAttribute('aCell', new THREE.InstancedBufferAttribute(aCell, 2)); g.setAttribute('aRnd', new THREE.InstancedBufferAttribute(aRnd, 4)); g.instanceCount = M;
+    for (const at of ['aCell', 'aRnd']) g.deleteAttribute(at); g.setAttribute('aCell', new THREE.InstancedBufferAttribute(aCell, 2)); g.setAttribute('aRnd', new THREE.InstancedBufferAttribute(aRnd, 4)); g.instanceCount = M;
     const uCov = { value: new THREE.Vector4(cell, grid, fade, dens) }, uCovS = { value: new THREE.Vector4(scale[0], scale[1], kind === 'rock' ? 1 : kind === 'twig' ? 2 : 0, kind === 'rock' ? 3 : 1) };
     const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: kind === 'rock' ? 0.9 : 0.78, metalness: 0, side: kind === 'rock' ? THREE.FrontSide : THREE.DoubleSide });
-    const sh = kind === 'rock' ? rockVS() : bladeVS();
-    const slots = kind === 'rock'
+    const sh = kind === 'rock' ? rockVS() : kind === 'card' ? cardVS(flowers) : bladeVS();
+    const slots = kind === 'card'
+      ? { ...sh, fHead: FRAG_HEAD + 'uniform sampler2D uCard;\n', fColor: CARD_F, fNormal: CARD_N, fEnd: CARD_END }
+      : kind === 'rock'
       ? { ...sh, fHead: FRAG_HEAD + 'uniform sampler2D uPhRock;\n' + FIELD_GLSL, fColor: ROCK_F, fNormal: ROCK_N, fEnd: ROCK_END }
       : { ...sh, fHead: FRAG_HEAD, fColor: BLADE_F, fNormal: BLADE_N, fEnd: BLADE_END };
-    patchStandard(mat, 'demo-cover-' + kind, { ...slots, extraUniforms: { ...sharedU, uCov, uCovS } });
+    patchStandard(mat, 'demo-cover-' + kind + (flowers ? '-f' : ''), { ...slots, extraUniforms: { ...sharedU, uCov, uCovS, ...(tex ? { uCard: { value: tex } } : {}) } });
     const mesh = new THREE.Mesh(g, mat); mesh.frustumCulled = false; mesh.matrixAutoUpdate = false; mesh.name = 'cover_' + name; mesh.castShadow = false; mesh.receiveShadow = false; mesh.renderOrder = 0;
     group.add(mesh);
     const pool = { name, mesh, g, M, cells, K, cell, grid, fade, uCov, kind, blades: bladesPer, tris: geo.index.count / 3, aCell, aRnd, dens, frac: 1, count: 0 };
     pools.push(pool); return pool;
   }
 
+  /* one ring of wheat: the grid is split between the variants (each cell holds one of them), so more shapes cost no extra instances */
+  function makeWheat(name, geo, { cell, grid, fade, wl, variant = 0, variants = 1, card = false }) {
+    const list = []; for (let j = 0; j < grid; j++) for (let i = 0; i < grid; i++) if ((i + 2 * j) % variants === variant) list.push([i, j]);
+    const rr = rngf(5150 + Math.floor(cell * 100)), M = list.length, aCell = new Float32Array(M * 2), aRnd = new Float32Array(M * 4), rs = rngf(Math.floor(R() * 1e9));
+    for (let i = M - 1; i > 0; i--) { const k = Math.floor(rr() * (i + 1)); [list[i], list[k]] = [list[k], list[i]]; } // quality thinning stays even
+    list.forEach(([i, j], n) => { aCell[n * 2] = i; aCell[n * 2 + 1] = j; for (let k = 0; k < 4; k++) aRnd[n * 4 + k] = rs(); });
+    const g = new THREE.InstancedBufferGeometry(); g.index = geo.index; for (const k in geo.attributes) g.setAttribute(k, geo.attributes[k]);
+    g.setAttribute('aCell', new THREE.InstancedBufferAttribute(aCell, 2)); g.setAttribute('aRnd', new THREE.InstancedBufferAttribute(aRnd, 4)); g.instanceCount = M;
+    const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.96, metalness: 0, side: THREE.DoubleSide, envMapIntensity: 0.6 });
+    const sh = card ? wheatCardVS() : wheatVS(), uCov = { value: new THREE.Vector4(cell, grid, fade, 1) };
+    patchStandard(mat, 'demo-wheat-' + (card ? 'card' : 'mesh'), { ...sh, fHead: FRAG_HEAD + 'uniform sampler2D uCard;\n', fColor: WHEAT_F(card), fNormal: WHEAT_N, fEnd: WHEAT_END,
+      extraUniforms: { ...sharedU, uCov, uCovS: { value: new THREE.Vector4(1, 1, 0, 1) }, uWL: { value: new THREE.Vector4(...wl) }, uCard: { value: card ? flora.cards : flora.partsA } } });
+    const mesh = new THREE.Mesh(g, mat); mesh.frustumCulled = false; mesh.matrixAutoUpdate = false; mesh.name = 'cover_' + name; group.add(mesh);
+    if (!card) mesh.renderOrder = -1;   // near stalks first: the grass and ground under a patch then fail the depth test
+    pools.push({ name, mesh, g, M, cells: M, K: 1, cell, grid, fade, uCov, kind: 'wheat', blades: 1, tris: geo.index.count / 3, aCell, aRnd, dens: 1, frac: 1, count: 0 });
+  }
+
   /* near tufts / clumps (three shapes), mid-distance big clumps, dry stalks, pebbles, stones, twigs */
   const rg = rngf(77);
-  const tuftA = bladeGeo(rg, { n: 10, R: 0.1, h0: 0.09, h1: 0.27, w: 0.0072, lean: 0.6, segs: 3 });
-  const tuftB = bladeGeo(rg, { n: 12, R: 0.15, h0: 0.18, h1: 0.46, w: 0.0078, lean: 0.75, segs: 4 });
-  const tuftC = bladeGeo(rg, { n: 4, R: 0.09, h0: 0.06, h1: 0.15, w: 0.0065, lean: 0.4, segs: 2 });
-  const bigT = bladeGeo(rg, { n: 9, R: 0.24, h0: 0.26, h1: 0.52, w: 0.017, lean: 0.8, segs: 2 });
-  const stalk = bladeGeo(rg, { n: 5, R: 0.12, h0: 0.42, h1: 0.78, w: 0.0048, lean: 0.5, segs: 5, ear: true });
+  const tuftA = bladeGeo(rg, { n: 15, R: 0.12, h0: 0.09, h1: 0.32, w: 0.0044, lean: 0.75, segs: 3 });
+  const tuftB = bladeGeo(rg, { n: 14, R: 0.17, h0: 0.2, h1: 0.56, w: 0.0048, lean: 0.9, segs: 4 });
+  const tuftC = bladeGeo(rg, { n: 6, R: 0.09, h0: 0.05, h1: 0.14, w: 0.004, lean: 0.55, segs: 2 });
+  const bigT = bladeGeo(rg, { n: 11, R: 0.28, h0: 0.22, h1: 0.5, w: 0.0095, lean: 0.85, segs: 2 });
+  const stalk = bladeGeo(rg, { n: 6, R: 0.14, h0: 0.55, h1: 0.95, w: 0.0034, lean: 0.42, segs: 5, ear: true });
   const P = {};
-  P.tA = makePool('tuftA', tuftA, { cell: 1, grid: 44, K: 8, fade: 19, scale: [0.8, 1.35], kind: 'blade', bladesPer: 9 });
-  P.tB = makePool('tuftB', tuftB, { cell: 1, grid: 44, K: 4, fade: 19, scale: [0.75, 1.3], kind: 'blade', bladesPer: 13 });
-  P.tC = makePool('tuftC', tuftC, { cell: 1, grid: 44, K: 6, fade: 17, scale: [0.9, 1.4], kind: 'blade', bladesPer: 4 });
-  P.mid = makePool('midClump', bigT, { cell: 3, grid: 40, K: 10, fade: 60, scale: [1.0, 1.8], kind: 'blade', bladesPer: 9 });
-  P.stalk = makePool('stalks', stalk, { cell: 2, grid: 32, K: 6, fade: 30, scale: [0.8, 1.3], kind: 'blade', bladesPer: 5, dens: 0.4 });
-  P.peb = [0, 1, 2].map((i) => makePool('pebble' + i, rockGeo(40 + i, 1, 0.55 + 0.1 * i, 0.25), { cell: 2, grid: 28, K: 4, fade: 26, scale: [0.03, 0.11], kind: 'rock', dens: 1 }));
+  P.tA = makePool('tuftA', tuftA, { cell: 1, grid: 40, K: 6, fade: 18, scale: [0.8, 1.3], kind: 'blade', bladesPer: 15 });
+  P.tB = makePool('tuftB', tuftB, { cell: 1, grid: 40, K: flora ? 1 : 3, fade: 18, scale: [0.75, 1.25], kind: 'blade', bladesPer: 14 });
+  P.tC = makePool('tuftC', tuftC, { cell: 1, grid: 40, K: 4, fade: 16, scale: [0.9, 1.4], kind: 'blade', bladesPer: 6 });
+  P.mid = makePool('midClump', bigT, { cell: 2, grid: 44, K: 4, fade: 42, scale: [0.9, 1.5], kind: 'blade', bladesPer: 11 });
+  if (!flora) P.stalk = makePool('stalks', stalk, { cell: 2, grid: 30, K: 3, fade: 28, scale: [0.8, 1.25], kind: 'blade', bladesPer: 6, dens: 0.45 });
+  P.peb = [0, 1, 2].map((i) => makePool('pebble' + i, rockGeo(40 + i, 1, 0.55 + 0.1 * i, 0.25), { cell: 2, grid: 26, K: 3, fade: 24, scale: [0.03, 0.11], kind: 'rock', dens: 1 }));
   P.stone = [0, 1].map((i) => makePool('stone' + i, rockGeo(60 + i, 2, 0.6 + 0.12 * i, 0.3), { cell: 5, grid: 24, K: 2, fade: 55, scale: [0.14, 0.42], kind: 'rock', dens: 0.5 }));
-  P.twig = [0, 1].map((i) => makePool('twig' + i, twigGeo(rngf(90 + i), 0.35 + 0.25 * i), { cell: 2, grid: 26, K: 3, fade: 22, scale: [0.8, 1.4], kind: 'twig', dens: 0.65 }));
-  // twigs sample the grass-density channel inverted (they lie where grass is thin): handled by pool.dens only; kind 'twig' uses channel 1 (grass)
+  P.twig = [0, 1].map((i) => makePool('twig' + i, twigGeo(rngf(90 + i), 0.35 + 0.25 * i), { cell: 2, grid: 24, K: 2, fade: 20, scale: [0.8, 1.4], kind: 'twig', dens: 0.65 }));
+  P.carpet = makePool('carpet', bladeGeo(rg, { n: 9, R: 0.2, h0: 0.035, h1: 0.11, w: 0.0035, lean: 0.9, segs: 2 }), { cell: 0.55, grid: 34, K: 1, fade: 9, scale: [0.7, 1.4], kind: 'blade', bladesPer: 9, dens: 5.5 });
+  P.grit = makePool('grit', rockGeo(71, 0, 0.6, 0.35), { cell: 0.8, grid: 22, K: 3, fade: 8.5, scale: [0.012, 0.042], kind: 'rock', dens: 2.2 });
+  // painted wheat drifts and wildflower patches: the mid distance (to ~115 m) of the steppe
+  if (flora) {
+    for (let v = 0; v < 4; v++) {
+      makeWheat('wheatNear' + v, flora.wheat.nodes[`w${v}_lod0`].wheat, { cell: 0.75, grid: 28, fade: 400, wl: [-9, -8, 6, 6.01], variant: v, variants: 4 });
+      makeWheat('wheatMid' + v, flora.wheat.nodes[`w${v}_lod1`].wheat, { cell: 0.75, grid: 56, fade: 400, wl: [6, 6.01, 16.5, 19.5], variant: v, variants: 4 });
+    }
+    makeWheat('wheatFar', wheatCardGeo(), { cell: 1.35, grid: 166, fade: 112, wl: [15, 18.5, 1e5, 1e5 + 1], card: true });
+  }
+  else if (cards?.wheat) makePool('wheatCards', cardGeo(), { cell: 1.35, grid: 166, K: 1, fade: 112, scale: [0.55, 1.05], kind: 'card', tex: cards.wheat, dens: 1.0 });
+  if (cards?.flowers) makePool('flowerCards', cardGeo(), { cell: 2.2, grid: 60, K: 1, fade: 64, scale: [0.4, 0.7], kind: 'card', tex: cards.flowers, dens: 0.8, flowers: true });
 
   const TIER = { low: 0.2, medium: 0.5, high: 0.78, ultra: 1.0 };
   let tier = 'high', frac = TIER.high, enabled = true;
-  function setQuality(q) { tier = q; frac = TIER[q] ?? 0.78; for (const p of pools) { p.frac = frac; p.g.instanceCount = Math.max(1, Math.round(p.M * frac)); } group.visible = enabled; }
+  function setQuality(q) { tier = q; frac = TIER[q] ?? 0.78; for (const p of pools) { p.frac = p.kind === 'wheat' ? WHEAT_TIER[q] ?? 1 : frac; p.g.instanceCount = Math.max(1, Math.round(p.M * p.frac)); } group.visible = enabled; }
   setQuality('high');
 
   const info = { tufts: 0, blades: 0, rocks: 0, twigs: 0, instances: 0, tris: 0, tier };
-  const fo = [0, 0, 0, 0];
-  let infoT = 0;
+  const fo = [0, 0, 0, 0], lastCam = new THREE.Vector3();
   function computeInfo(cam) {
     let tufts = 0, blades = 0, rocks = 0, twigs = 0, inst = 0, tris = 0;
     for (const p of pools) {
+      if (p.kind === 'wheat') continue;
       const n = p.g.instanceCount, cx = Math.floor(cam.x / p.cell), cz = Math.floor(cam.z / p.cell), bx = cx - p.grid / 2, bz = cz - p.grid / 2, ds = p.uCov.value.w;
       let vis = 0;
       for (let i = 0; i < n; i++) {
@@ -259,7 +434,7 @@ export function createCover({ renderer, ground, ph, scene }) {
         ground.fieldAt(x, z, fo); const dens = (p.kind === 'rock' ? fo[3] : fo[1]) * ds; if (p.aRnd[i * 4 + 2] < dens) vis++;
       }
       p.count = vis; inst += vis; tris += vis * p.tris;
-      if (p.kind === 'blade') { tufts += vis; blades += vis * p.blades; } else if (p.kind === 'rock') rocks += vis; else twigs += vis;
+      if (p.kind === 'card') { /* cards: counted as instances only */ } else if (p.kind === 'blade') { tufts += vis; blades += vis * p.blades; } else if (p.kind === 'rock') rocks += vis; else twigs += vis;
     }
     Object.assign(info, { tufts, blades, rocks, twigs, instances: inst, tris, tier });
   }
@@ -277,8 +452,8 @@ export function createCover({ renderer, ground, ph, scene }) {
     setDensity(k) { for (const p of pools) p.uCov.value.w = p.dens * k; },
     update(cam, player, push, dt) {
       uPlayer.value.set(player.x, player.y, player.z, push);
-      infoT -= dt; if (infoT <= 0) { infoT = 0.5; computeInfo(cam); }
+      lastCam.copy(cam);
     },
-    summary() { return `grass ${info.tufts} tufts (${(info.blades / 1000).toFixed(0)}k blades) | pebbles+stones ${info.rocks} | twigs ${info.twigs} | ${(info.tris / 1000).toFixed(0)}k tris | ${info.tier}`; },
+    summary() { computeInfo(lastCam); return `grass ${info.tufts} tufts (${(info.blades / 1000).toFixed(0)}k blades) | pebbles+stones ${info.rocks} | twigs ${info.twigs} | ${(info.tris / 1000).toFixed(0)}k tris | ${info.tier}`; },
   };
 }
