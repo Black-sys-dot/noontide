@@ -36,6 +36,7 @@ export const ENEMY_CFG = {
     diveTelegraphDur: 0.45,
     diveMaxDur: 2.3,
     contactRadius: 0.72,
+    lensDist: 1.6,        // closest approach to the camera; a dive bursts here
     contactDamage: 3,
     hp: 20,               // 1 hit kills (revolver/arcflare deals 25..50)
   },
@@ -74,7 +75,7 @@ export const ENEMY_CFG = {
     eyeHitboxSize: [0.24, 0.13, 0.16],
     eyeHitboxOffset: [0, 0.045, 0.08],
     minCount: 2,
-    maxCount: 5,
+    maxCount: 3,
     spawnMinR: 16,
     spawnMaxR: 34,
     despawnR: 56,
@@ -91,8 +92,9 @@ export const ENEMY_CFG = {
     recoverDur: 0.65,
     fleeDur: 1.35,
     fleeSpeed: 7.4,
-    contactRadius: 0.95,
-    contactDamage: 10,
+    contactRadius: 2.3,   // from the head: the lunge lands before the mask fills the view
+    lensDist: 2.2,        // closest approach to the camera
+    contactDamage: 8,
     hp: 75,               // 3 body hits at 25 dmg, or 1 eye headshot (x3 = 75+)
     headDamageMul: 3,
     shatterMin: 8,

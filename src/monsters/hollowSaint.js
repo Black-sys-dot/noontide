@@ -1,16 +1,15 @@
 import * as THREE from 'three';
 import { Monster } from './monster.js';
-import { isSeenByPlayer } from './perception.js';
 import { E } from './events.js';
 import { angleDiff, clamp, yawFromDelta, mulberry32, raySphere } from './util.js';
 
 /**
- * HOLLOW SAINTS (GDD 7.2 + Weeping-Angel daylight rules).
+ * HOLLOW SAINTS (GDD 7.2). "The saints walk where you are lit." Sight does not matter: light is the trigger.
  * States: dormant -> frozen | approach -> attack -> recover | shattered.
- *  - Frozen while inside the player's view frustum and not occluded ('seen'), OR when player is in shade ('shade'),
- *    saint is inside the lantern cone ('lantern') or a shade bubble ('bubble'), or sun is down ('sun').
- *  - Advance ONLY when unseen & lit, in lurches (4 m per 1.0 s, 0.6 s pause) with a stone-grind cue event ('grind')
- *    and small micro-rotations between frames.
+ *  - Move while sunlight is on the PLAYER (exposure > litThreshold), in lurches (4 m per 1.0 s, 0.6 s pause) with a stone-grind cue
+ *    event ('grind') and small micro-rotations between frames, whether or not the player is looking at them.
+ *  - Freeze mid-step when the player is in shade ('shade'), the saint is in the lantern cone ('lantern') or a shade bubble ('bubble'),
+ *    or the sun is down ('sun', global weight below minW).
  *  - HP 400, eye crack weak point x2.5, grab reach 1.8 m / 40 dmg + knockdown. Shattered saints drop a Halo Shard.
  */
 export const SAINT = {
@@ -27,7 +26,7 @@ export const SAINT = {
   wakeDist: 60,
   wakeW: 0.5,
   chaseDist: 160,
-  sightFreezeDist: 140,
+  minW: 0.15,
 };
 
 export class HollowSaint extends Monster {
@@ -61,21 +60,13 @@ export class HollowSaint extends Monster {
     return out;
   }
 
-  /** Shade / lantern / bubble / night freeze reason (independent of camera gaze). */
+  /** Why the statue may not move (shade / lantern / bubble / night), or null when it may. */
   shadeReason(fc) {
     const env = this.svc.env;
     if (fc.pExposure <= SAINT.litThreshold || fc.pShade) return 'shade';
     if (env.inLantern(this.pos.x, this.pos.y + 1.2, this.pos.z, 0.5)) return 'lantern';
     if (env.inBubble(this.pos.x, this.pos.y + 1.2, this.pos.z, 0.5)) return 'bubble';
-    if (fc.W < 0.15) return 'sun';
-    return null;
-  }
-
-  /** Full freeze check: shade/lantern/bubble/sun OR inside player's view frustum and not occluded. */
-  frozenReason(fc) {
-    const shade = this.shadeReason(fc);
-    if (shade) return shade;
-    if (isSeenByPlayer(this.pos, this.height, 0.9, fc, this.svc.env, SAINT.sightFreezeDist)) return 'seen';
+    if (fc.W < SAINT.minW) return 'sun';
     return null;
   }
 
@@ -86,7 +77,7 @@ export class HollowSaint extends Monster {
     this.frozen = f;
     this.frozenCause = cause;
     if (changed) {
-      this.svc.bus.emit(E.FROZEN, { id: this.id, kind: 'hollow_saint', frozen: f, cause: cause || 'unseen' });
+      this.svc.bus.emit(E.FROZEN, { id: this.id, kind: 'hollow_saint', frozen: f, cause: cause || 'lit' });
       if (f) this.sound('freeze', 0.6);
     }
   }
@@ -125,9 +116,7 @@ export class HollowSaint extends Monster {
 
     if (this.state === 'dormant') {
       if (!shade && fc.W > SAINT.wakeW && d < SAINT.wakeDist) {
-        const seen = this.frozenReason(fc);
-        if (seen) { this.setFrozen(seen); this.setState('frozen', { cause: seen }); }
-        else { this.setFrozen(null); this.beginLurch(fc, d); this.setState('approach'); }
+        this.setFrozen(null); this.beginLurch(fc, d); this.setState('approach');
       } else {
         this.setFrozen(shade || 'sun');
       }
@@ -140,14 +129,14 @@ export class HollowSaint extends Monster {
       return;
     }
 
-    const cause = this.frozenReason(fc);
+    const cause = shade;
     if (cause) {
       this.setFrozen(cause);
       if (this.state !== 'frozen') this.setState('frozen', { cause });
-      return; // weeping-angel freeze: instantly locked mid-pose, no timers or rotations advance
+      return; // shade freeze: instantly locked mid-pose, no timers or rotations advance
     }
 
-    // Unseen and lit!
+    // The player is lit
     this.setFrozen(null);
     if (this.state === 'frozen' || this.state === 'awake') {
       this.setState('approach');
@@ -180,7 +169,7 @@ export class HollowSaint extends Monster {
       return;
     }
 
-    // 'approach' state: advance when unseen with stone-grind cue
+    // 'approach' state: advance with stone-grind cue
     if (d <= SAINT.reach && this.grabCd <= 0) {
       this.strikeDone = false;
       this.yaw = yawFromDelta(fc.pp.x - this.pos.x, fc.pp.z - this.pos.z);

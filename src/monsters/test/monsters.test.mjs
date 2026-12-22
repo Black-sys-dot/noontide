@@ -1,4 +1,4 @@
-// Node tests of the monster state machines, frozen-when-seen logic, attack timing, and static/rigged GLB hooks.
+// Node tests of the monster state machines, shade-freeze logic, attack timing, and static/rigged GLB hooks.
 // Run: node src/monsters/test/monsters.test.mjs
 import * as THREE from 'three';
 import { bus } from '../../core/bus.js';
@@ -152,52 +152,28 @@ clear(); mon.directors.noonwife.noonDay = mon.fc.dayIndex; step(2); ok(!mon.all.
 place(0, 700); state.sun.weight = 0.5; mon.debug.clear();
 
 // ============================================================================
-// 2. Hollow Saints: weeping-angel rules (frozen when seen in frustum & unoccluded, advance unseen + grind + micro-rotations)
+// 2. Hollow Saints: they move while the player is in sunlight, seen or not (GDD 7.2)
 // ============================================================================
 clear(); setSun(1, 1); place(0, 700); face(0, -1); step(0.1);
-const saints = mon.debug.saints(3, 40); // spawned north (-Z) of player, right inside camera frustum!
-step(0.2);
-ok(saints.every((s) => s.state === 'frozen' && s.frozen && s.frozenCause === 'seen'), 'saints freeze immediately when inside player view frustum and unoccluded');
-const pSeen = saints[1].pos.clone();
-const microSeenYaw = saints[1].microYaw;
+const saints = mon.debug.saints(3, 40); // spawned north (-Z) of player, right inside camera frustum
+const pStart = saints[1].pos.clone(); events.length = 0;
 step(2.0);
-ok(saints[1].pos.distanceTo(pSeen) < 1e-6 && saints[1].microYaw === microSeenYaw, 'seen saints do not advance or micro-rotate while watched');
-
-// Turn camera AWAY -> outside frustum -> saints unfreeze and advance with stone-grind + micro-rotations!
-events.length = 0;
-face(0, 1); // look south (+Z), saints are north (-Z)
-step(0.1);
-ok(saints.every((s) => !s.frozen && s.state === 'approach'), 'saints unfreeze into approach when outside view frustum');
-ok(ev(EV.MONSTER_SOUND, (p) => p.kind === 'hollow_saint' && p.sound === 'grind').length >= 3, 'unseen advancing saints emit stone-grind cue event');
+ok(saints.every((s) => !s.frozen && s.state === 'approach'), 'saints walk while the player is lit, even while he watches');
+ok(saints[1].pos.distanceTo(pStart) > 2.0, 'watched saints advance in sunlight (moved ' + saints[1].pos.distanceTo(pStart).toFixed(1) + ' m)');
+ok(ev(EV.MONSTER_SOUND, (p) => p.kind === 'hollow_saint' && p.sound === 'grind').length >= 3, 'advancing saints emit stone-grind cue event');
 const microSet = new Set();
 for (let i = 0; i < 15; i++) { step(0.1); microSet.add(saints[1].microYaw.toFixed(4)); }
-ok(microSet.size >= 3, 'unseen saints perform small micro-rotations between frames (distinct values=' + microSet.size + ')');
-ok(saints[1].pos.distanceTo(pSeen) > 2.0, 'unseen saints advance toward player (moved ' + saints[1].pos.distanceTo(pSeen).toFixed(1) + ' m)');
-
-// Turn back to look at them -> freeze mid-lurch instantly!
-const pBeforeRefreeze = saints[1].pos.clone();
-face(0, -1);
-step(1 / 30);
-ok(saints.every((s) => s.frozen && s.frozenCause === 'seen' && s.state === 'frozen'), 'turning back to saints freezes them mid-step');
-step(1.5);
-ok(saints[1].pos.distanceTo(pBeforeRefreeze) < 1e-6, 'refrozen saints remain locked');
-
-// Occlusion test: when looking at saints, if world collider occludes them, they STILL advance!
-ctx.modules.byName.set('world', mockWorld);
-worldRayHit = { dist: 10 }; // wall 10 m ahead occludes the saint at ~37 m
-const pOcc = saints[1].pos.clone();
-step(1.5);
-ok(!saints[1].frozen && saints[1].pos.distanceTo(pOcc) > 1.5, 'occluded saint advances even inside view frustum');
-worldRayHit = null;
-ctx.modules.byName.delete('world');
-step(1 / 30);
-ok(saints[1].frozen && saints[1].frozenCause === 'seen', 'unoccluded saint freezes again');
+ok(microSet.size >= 3, 'walking saints perform small micro-rotations between frames (distinct values=' + microSet.size + ')');
+setSun(1, 0); step(1 / 30);
+const pShade = saints[1].pos.clone(); step(1.5);
+ok(saints[1].frozen && saints[1].state === 'frozen' && saints[1].pos.distanceTo(pShade) < 1e-6, 'player in shade: saints stop mid-step and stay');
+setSun(1, 1);
 
 // Shade, lantern cone, and shade bubble freeze saints even when unseen
-face(0, 1); step(1 / 30); ok(saints.every((s) => !s.frozen), 'unseen saints active before shade test');
+face(0, 1); step(1 / 30); ok(saints.every((s) => !s.frozen), 'lit saints active before shade test');
 setSun(1, 0); step(1 / 30);
-ok(saints.every((s) => s.frozen && s.frozenCause === 'shade'), 'saints freeze in shade even when unseen');
-setSun(1, 1); step(1 / 30); ok(saints.every((s) => !s.frozen), 'saints unfreeze in sun when unseen');
+ok(saints.every((s) => s.frozen && s.frozenCause === 'shade'), 'saints freeze in shade with the player looking away');
+setSun(1, 1); step(1 / 30); ok(saints.every((s) => !s.frozen), 'saints unfreeze in sun');
 
 combat.cone = { pos: new THREE.Vector3(0, G(0, 700) + 1.4, 700), dir: new THREE.Vector3(0, 0, -1), range: 60, halfAngle: 35 * Math.PI / 180 };
 step(1 / 30);
@@ -227,19 +203,20 @@ ok(!mon.all.includes(tgt) && state.inventory.haloShards === 1, 'saint shatters, 
 clear(); setSun(1, 1); state.player.hp = 100; place(0, 700); face(0, 1); // facing away from north
 const gs = mon.spawn('hollow_saint', new THREE.Vector3(0, 0, 698.5), { state: 'approach' });
 step(1 / 30);
-ok(gs.state === 'attack', 'unseen saint within reach enters attack state');
+ok(gs.state === 'attack', 'lit saint within reach enters attack state');
 step(SAINT.windupSec - 0.1);
 ok(state.player.hp === 100 && gs.state === 'attack', 'saint grab has windup before damage');
 step(0.15);
 ok(state.player.hp === 60 && gs.state === 'recover', 'saint grab strikes for 40 dmg and enters recover');
-// Verify turning to look at saint mid-windup freezes it before strike!
-clear(); state.player.hp = 100; place(0, 700); face(0, 1);
+// Stepping into shade mid-windup freezes the saint before it strikes
+clear(); state.player.hp = 100; place(0, 700); face(0, -1);
 const gs2 = mon.spawn('hollow_saint', new THREE.Vector3(0, 0, 698.5), { state: 'approach' });
 step(1 / 30);
-ok(gs2.state === 'attack', 'gs2 begins unseen attack windup');
-face(0, -1); // look at gs2 before windup finishes!
+ok(gs2.state === 'attack', 'gs2 begins its attack windup');
+setSun(1, 0); // into shade before the windup finishes
 step(0.4);
-ok(gs2.frozen && gs2.state === 'frozen' && state.player.hp === 100, 'looking at saint during windup freezes it and prevents strike');
+ok(gs2.frozen && gs2.state === 'frozen' && state.player.hp === 100, 'shade during windup freezes it and prevents the strike');
+setSun(1, 1);
 clear(); player.hits = 0; state.player.hp = 100;
 
 // ============================================================================

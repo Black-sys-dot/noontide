@@ -183,6 +183,7 @@ function createVerletRibbon(sceneRoot) {
   }
 
   function step(dt, anchorWorld, sideAxisWorld, time) {
+    if (curr[0].distanceToSquared(anchorWorld) > 0.25) { resetAt(anchorWorld); return; } // a jump would stretch it across the view
     const dt2 = dt * dt;
     curr[0].copy(anchorWorld);
     prev[0].copy(anchorWorld);
@@ -293,7 +294,7 @@ async function tryLoadMaskGlb(url) {
 /**
  * Creates and manages Pallid Masks (2-5 floating porcelain stalkers from late morning).
  */
-export function createPallidMasks({ scene, groundHeight, getSunweight, getPlayer, damagePlayer, sfx, fx }) {
+export function createPallidMasks({ scene, camera, groundHeight, getSunweight, getPlayer, damagePlayer, sfx, fx }) {
   const cfg = ENEMY_CFG.masks;
   const MAX = cfg.maxPool;
 
@@ -462,6 +463,15 @@ export function createPallidMasks({ scene, groundHeight, getSunweight, getPlayer
     outSide.set(1, 0, 0).transformDirection(m.visualRoot.matrixWorld);
   }
 
+  function setOpacity(m, a) {
+    const fade = a < 0.99;
+    m.porcelainMat.opacity = a;
+    m.eyeBackMat.transparent = fade; m.eyeBackMat.opacity = a;
+    if (m.eyeInnerMat) { m.eyeInnerMat.transparent = fade; m.eyeInnerMat.opacity = a; }
+    if (m.glbMats) for (const mt of m.glbMats) { mt.transparent = fade || mt.userData._origTransparent; mt.opacity = mt.userData._origOpacity * a; }
+    m.ribbon.mat.opacity = a * 0.96;
+  }
+
   function spawnOne(m, pPos, customPos = null) {
     m.active = true;
     m.state = 'drift';
@@ -474,12 +484,7 @@ export function createPallidMasks({ scene, groundHeight, getSunweight, getPlayer
     m.pitchX = 0;
     m.hitDealt = false;
     m.crackMesh.visible = false;
-    const fade = m.opacity < 0.99;
-    m.porcelainMat.opacity = m.opacity;
-    m.eyeBackMat.transparent = fade; m.eyeBackMat.opacity = m.opacity;
-    if (m.eyeInnerMat) { m.eyeInnerMat.transparent = fade; m.eyeInnerMat.opacity = m.opacity; }
-    if (m.glbMats) for (const mt of m.glbMats) { mt.transparent = fade || mt.userData._origTransparent; mt.opacity = mt.userData._origOpacity * m.opacity; }
-    m.ribbon.mat.opacity = 0.96;
+    setOpacity(m, m.opacity);
 
     if (loadedGlbTemplate && !m.glbGroup) attachGlbVisual(m, loadedGlbTemplate);
 
@@ -614,24 +619,14 @@ export function createPallidMasks({ scene, groundHeight, getSunweight, getPlayer
         const inv = 1 / Math.max(distXZ, 0.1);
         m.pos.x -= dx * inv * 2.5 * dt;
         m.pos.z -= dz * inv * 2.5 * dt;
-        const fade = m.opacity < 0.99;
-        m.porcelainMat.opacity = m.opacity;
-        m.eyeBackMat.transparent = fade; m.eyeBackMat.opacity = m.opacity;
-        if (m.eyeInnerMat) { m.eyeInnerMat.transparent = fade; m.eyeInnerMat.opacity = m.opacity; }
-        if (m.glbMats) for (const mt of m.glbMats) { mt.transparent = fade || mt.userData._origTransparent; mt.opacity = mt.userData._origOpacity * m.opacity; }
-        m.ribbon.mat.opacity = m.opacity * 0.96;
+        setOpacity(m, m.opacity);
         if (m.opacity <= 0.02 || m.stateT > 2.0) {
           despawn(m);
           continue;
         }
       } else {
         m.opacity = Math.min(1, m.opacity + dt * 1.4);
-        const fade = m.opacity < 0.99;
-        m.porcelainMat.opacity = m.opacity;
-        m.eyeBackMat.transparent = fade; m.eyeBackMat.opacity = m.opacity;
-        if (m.eyeInnerMat) { m.eyeInnerMat.transparent = fade; m.eyeInnerMat.opacity = m.opacity; }
-        if (m.glbMats) for (const mt of m.glbMats) { mt.transparent = fade || mt.userData._origTransparent; mt.opacity = mt.userData._origOpacity * m.opacity; }
-        m.ribbon.mat.opacity = m.opacity * 0.96;
+        setOpacity(m, m.opacity);
       }
 
       if (m.state === 'drift') {
@@ -731,6 +726,10 @@ export function createPallidMasks({ scene, groundHeight, getSunweight, getPlayer
         if (m.glbMats) for (const mt of m.glbMats) if (mt.emissive) { mt.emissive.setHex(mt.userData._origEmissive); mt.emissiveIntensity = mt.userData._origEmissiveI; }
       }
 
+      if (camera) { // never closer to the eye than lensDist, so it needs no near fade
+        _v1.subVectors(m.pos, camera.position); const d = _v1.length();
+        if (d < cfg.lensDist) m.pos.copy(camera.position).addScaledVector(d > 1e-3 ? _v1.divideScalar(d) : _v1.set(0, 0, -1), cfg.lensDist);
+      }
       syncVisual(m);
       computeAnchorWorld(m, _anchor, _sideAxis);
       m.ribbon.step(dt, _anchor, _sideAxis, elapsed + m.seed);
