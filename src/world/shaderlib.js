@@ -33,6 +33,8 @@ export const U = {
   uShadowTint: { value: new THREE.Vector3(0.03, 0.2, 0.27) },
   // render's cloud-shadow map (R = shadow OPACITY, 0 clear..1 shadowed); values are mirrored from render.cloudShadowUniforms each frame by world.js
   uCloudShadowMap: { value: null }, uCloudShadowMatrix: { value: new THREE.Matrix3().set(1 / 2048, 0, 0.5, 0, 1 / 2048, 0.5, 0, 0, 1) }, uCloudShadowParams: { value: V4(0.9, 0, 0, 0) },
+  uHMax: { value: 1e4 },   // highest point of the heightfield: a ray that has climbed above it can meet nothing
+  uHsTex: { value: null }, uHsOn: { value: 0 },   // hill shadow of the ground, baked when the sun moves (shadows.js)
   uHeightTex: { value: null }, uHRect: { value: V4(-1024, -1024, 1 / 2048, 1 / 2048) },
   uCave: { value: V4(0, -1e5, 0, 0) }, uCaveR: { value: new THREE.Vector3(1, 1, 1) },   // ellipsoid interior with reduced ambient (skull cave)
 };
@@ -110,7 +112,7 @@ uniform mat4 uSMat[4];
 uniform vec4 uSInfo; uniform vec4 uSplit; uniform vec4 uTexel; uniform vec4 uRange;
 uniform vec3 uShadowTint; uniform vec4 uCave; uniform vec3 uCaveR;
 uniform sampler2D uCloudShadowMap; uniform mat3 uCloudShadowMatrix; uniform vec4 uCloudShadowParams;
-uniform sampler2D uHeightTex; uniform vec4 uHRect;
+uniform sampler2D uHeightTex; uniform vec4 uHRect; uniform float uHMax; uniform sampler2D uHsTex; uniform float uHsOn;
 const vec2 PD[8] = vec2[8](vec2(-0.613, 0.617), vec2(0.170, -0.040), vec2(-0.299, -0.895), vec2(0.645, 0.493), vec2(-0.651, -0.160), vec2(0.421, -0.790), vec2(0.045, 0.931), vec2(0.903, -0.306));
 
 float pcf(sampler2DShadow sm, vec3 sc, mat2 R, float rad){
@@ -135,10 +137,14 @@ float hfShadow(vec3 wp){
   float vis = 1.0;
 #if HS_STEPS > 0
   vec3 L = uSunDirW; if (L.y > 0.97) return 1.0;
+  if (uHsOn > 0.5) { // on or near the ground: one read of the baked map instead of the march (r: 0.6 m slack, g: 3.5 m, what the terrain uses)
+    vec2 guv = (wp.xz - uHRect.xy) * uHRect.zw;
+    if (guv.x > 0.0 && guv.y > 0.0 && guv.x < 1.0 && guv.y < 1.0 && wp.y - texture(uHeightTex, guv).r < 2.5) return texture(uHsTex, guv).r;
+  }
   float t = 2.5;
   for (int i = 0; i < HS_STEPS; i++) {
     vec3 p = wp + L * t; vec2 uv = (p.xz - uHRect.xy) * uHRect.zw;
-    if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0 || p.y > 300.0) break;
+    if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0 || p.y > min(uHMax + 0.03 * t, 300.0)) break;
     float h = texture(uHeightTex, uv).r;
     vis = min(vis, smoothstep(-0.2, 0.5 + t * 0.03, p.y + 0.6 - h));
     if (vis <= 0.0) break;
@@ -226,7 +232,7 @@ export function patchStandard(mat, key, o = {}) {
 }
 /** Apply a quality tier to all patched materials (defines change => one-off recompile). */
 export function setShaderQuality(q) {
-  const hs = { low: 0, medium: 10, high: 16, ultra: 20 }[q] ?? 10, taps = { low: 4, medium: 4, high: 6, ultra: 8 }[q] ?? 4;
+  const hs = { low: 0, medium: 10, balanced: 16, high: 16, ultra: 20 }[q] ?? 10, taps = { low: 4, medium: 4, balanced: 6, high: 6, ultra: 8 }[q] ?? 4;
   for (const m of ALL) { if (m.defines.HS_STEPS !== hs || m.defines.TAPS !== taps) { m.defines.HS_STEPS = hs; m.defines.TAPS = taps; m.needsUpdate = true; } }
 }
 /** Build the exact GLSL a material would compile (for glslangValidator checks in node). */

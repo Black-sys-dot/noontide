@@ -6,6 +6,8 @@ import { genCumulusAtlas } from './spriteatlas.js';
 /** Shared cloud-layer constants (metres). Weather map tile = 24 km, tiled forever; world is only 2 km wide. */
 export const CLOUD = { base: 1500, top: 6000, tile: 24000, shapeScale: 1 / 12500, detailScale: 1 / 780, ext: 0.0075, haze: 34000, maxDist: 42000, shadowExtent: 2048, shadowRes: 256 };
 const WEATHER_SIZE = 256, D2R = Math.PI / 180;
+// the march runs every other frame into a buffer MARGIN wider than the view; the composite reprojects it (rotation only: clouds are kilometres away)
+const EVERY = 2, MARGIN = 1.05;
 const sstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
 const halton = (i, b) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
@@ -107,7 +109,9 @@ export function createClouds(ctx, shadowUniforms = null) {
   shadow.uniforms.uCloudShadowMap.value = shadowRT.texture; shadow.uniforms.uCloudShadowMatrix.value = shadow.matrix; shadow.uniforms.uCloudShadowParams.value.set(0.9, 0, 0, 0);
 
   // ---- composite (far plane, premultiplied)
-  const compU = { uCloud: { value: null }, uSize: { value: new THREE.Vector2(1, 1) }, uOpacity: { value: 1 } };
+  const compU = { uCloud: { value: null }, uSize: { value: new THREE.Vector2(1, 1) }, uOpacity: { value: 1 },
+    cRight: { value: V(1, 0, 0) }, cUp: { value: V(0, 1, 0) }, cFwd: { value: V(0, 0, -1) }, cTan: { value: new THREE.Vector2(1, 1) },
+    bRight: resU.pRight, bUp: resU.pUp, bFwd: resU.pFwd, bTan: resU.pTan };
   const compMat = new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: compVert, fragmentShader: compFrag, uniforms: compU, depthTest: true, depthWrite: false, transparent: true,
     blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.SrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
   const compMesh = new THREE.Mesh(tri, compMat); compMesh.frustumCulled = false; compMesh.renderOrder = -5; compMesh.name = 'cloud-composite';
@@ -135,7 +139,7 @@ export function createClouds(ctx, shadowUniforms = null) {
   // ---- render targets
   const rtOpts = { type: THREE.HalfFloatType, format: THREE.RGBAFormat, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false, generateMipmaps: false };
   let rtCur = null, hist = [null, null], hr = 0, rw = 0, rh = 0, cfg = TIERS.high, preset = 'high', settings = { cloudRes: 0.5, cloudSteps: 48 };
-  let frame = 0, reset = 3, lastSizeKey = '';
+  let frame = 0, reset = 3, lastSizeKey = '', since = 0;
   const prev = { right: V(1, 0, 0), up: V(0, 1, 0), fwd: V(0, 0, -1), tan: new THREE.Vector2(1, 1) };
   function allocRTs(w, h) {
     rtCur?.dispose(); hist[0]?.dispose(); hist[1]?.dispose();
@@ -215,9 +219,16 @@ export function createClouds(ctx, shadowUniforms = null) {
     if ((shadowTick++ % 3) === 0) pass(shadowMat, shadowRT, renderer);
     if (cfg.mode === 'march' && rtCur) {
       const e = camera.matrixWorld.elements, vr = U.uRight.value, vu = U.uUp.value, vf = U.uFwd.value;
-      vr.set(e[0], e[1], e[2]).normalize(); vu.set(e[4], e[5], e[6]).normalize(); vf.set(-e[8], -e[9], -e[10]).normalize();
+      const ty = Math.tan(camera.fov * 0.5 * D2R) / (camera.zoom || 1);
+      compU.cRight.value.set(e[0], e[1], e[2]).normalize(); compU.cUp.value.set(e[4], e[5], e[6]).normalize(); compU.cFwd.value.set(-e[8], -e[9], -e[10]).normalize();
+      compU.cTan.value.set(ty * camera.aspect, ty);
+      // march again when it is due, or at once when the view has left the margin (fast turn, zoom) or the history was dropped
+      const off = Math.acos(clamp(compU.cFwd.value.dot(prev.fwd), -1, 1)), zoomed = Math.abs(ty * MARGIN - prev.tan.y) > 0.012 * prev.tan.y;
+      if (++since < EVERY && reset <= 0 && off < 0.02 && !zoomed) { renderer.setRenderTarget(prevRT); renderer.autoClear = ac; return; }
+      since = 0;
+      vr.copy(compU.cRight.value); vu.copy(compU.cUp.value); vf.copy(compU.cFwd.value);
       U.uCamPos.value.set(e[12], e[13], e[14]);
-      const ty = Math.tan(camera.fov * 0.5 * D2R) / (camera.zoom || 1); U.uTan.value.set(ty * camera.aspect, ty);
+      U.uTan.value.set(ty * camera.aspect * MARGIN, ty * MARGIN);
       const fi = frame++;
       U.uJitter.value.set((halton((fi % 16) + 1, 2) - 0.5) * 2 / rw, (halton((fi % 16) + 1, 3) - 0.5) * 2 / rh);
       U.uFrame.value.set(fi % 65536, ((fi * 37) % 64) / 64, ((fi * 23 + 11) % 64) / 64, U.uFrame.value.w);
@@ -252,7 +263,7 @@ export function createClouds(ctx, shadowUniforms = null) {
   /** Call when the renderer drawing-buffer size may have changed (cheap if unchanged). */
   function resize(dw, dh) {
     if (cfg.mode !== 'march') return;
-    const w = Math.max(64, Math.ceil(dw * settings.cloudRes)), h = Math.max(36, Math.ceil(dh * settings.cloudRes)), key = w + 'x' + h;
+    const w = Math.max(64, Math.ceil(dw * settings.cloudRes * MARGIN)), h = Math.max(36, Math.ceil(dh * settings.cloudRes * MARGIN)), key = w + 'x' + h;
     if (key !== lastSizeKey) { lastSizeKey = key; allocRTs(w, h); }
   }
   function dispose() { [rtCur, hist[0], hist[1], shadowRT].forEach((r) => r?.dispose()); [weatherTex, shapeTex, detailTex, blueTex, atlasTex].forEach((t) => t?.dispose()); tri.dispose(); [marchMat, resolveMat, shadowMat, compMat, spriteMat].forEach((m) => m.dispose()); spriteMesh?.geometry.dispose(); }

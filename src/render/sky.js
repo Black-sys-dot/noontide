@@ -40,7 +40,7 @@ export function createSky(ctx) {
   };
   const mat = new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: skyVert, fragmentShader: skyFrag, uniforms: u, side: THREE.BackSide, depthWrite: false, depthTest: true, defines: {} });
   const mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 32), mat);
-  mesh.frustumCulled = false; mesh.renderOrder = -10; mesh.scale.setScalar(1000); mesh.name = 'sky-dome';
+  mesh.frustumCulled = false; mesh.renderOrder = 2;   /* after the terrain: only the open sky is shaded */ mesh.scale.setScalar(1000); mesh.name = 'sky-dome';
   const axis = new THREE.Vector3(0, Math.sin(50 * D2R), -Math.cos(50 * D2R)), m4 = new THREE.Matrix4(), tmp = new THREE.Vector3();
   const state = { cirrus: 0.5, off: new THREE.Vector2(), lastPreset: '' };
   const out = { cirrus: 0.5, halo: 0, dogs: 0, cza: 0 }; // read by render.js / glare

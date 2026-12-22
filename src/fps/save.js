@@ -4,8 +4,9 @@ import { LANDMARKS, SPOTS } from './survey.js';
 
 export const SAVE_KEY = 'noontide.fps.save', SETTINGS_KEY = 'noontide.fps.settings';
 export const SAVE_VERSION = 1;
-export const DEFAULT_SETTINGS = Object.freeze({ sens: 1, vol: 0.8, quality: 'high', fov: 62, invertY: false });
-export const QUALITIES = ['low', 'medium', 'high', 'ultra'];
+export const DEFAULT_SETTINGS = Object.freeze({ sens: 1, vol: 0.8, quality: 'high', fov: 62, invertY: false, fps: 60 });
+export const QUALITIES = ['low', 'medium', 'balanced', 'high', 'ultra'];
+export const FPS_CAPS = [30, 60, 0];   // 0: as fast as the display
 export const freshStats = () => ({ kills: 0, heads: 0, small: 0, tonics: 0, deaths: 0, struck: 0, noonStruck: 0, byShadow: true, noonOut: 0 });
 
 const num = (v, lo, hi, d) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
@@ -28,7 +29,7 @@ export function parseSave(raw) {
 export function parseSettings(raw) {
   let s; try { s = JSON.parse(raw); } catch (e) { s = null; }
   const d = DEFAULT_SETTINGS;
-  return { sens: num(s?.sens, 0.3, 2.5, d.sens), vol: num(s?.vol, 0, 1, d.vol), quality: QUALITIES.includes(s?.quality) ? s.quality : d.quality, fov: Math.round(num(s?.fov, 55, 85, d.fov)), invertY: s?.invertY === true };
+  return { sens: num(s?.sens, 0.3, 2.5, d.sens), vol: num(s?.vol, 0, 1, d.vol), quality: QUALITIES.includes(s?.quality) ? s.quality : d.quality, fov: Math.round(num(s?.fov, 55, 85, d.fov)), invertY: s?.invertY === true, fps: FPS_CAPS.includes(s?.fps) ? s.fps : d.fps };
 }
 const store = () => { try { return globalThis.localStorage || null; } catch (e) { return null; } };
 const get = (k, st) => { try { return (st || store())?.getItem(k) ?? null; } catch (e) { return null; } };

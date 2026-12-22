@@ -50,9 +50,14 @@ vec4 stoch(sampler2D s, vec2 uv){
   vec3 w; vec2 c0, c1, c2;
   if (t.z > 0.0) { w = vec3(t.z, t.y, t.x); c0 = b; c1 = b + vec2(0.0, 1.0); c2 = b + vec2(1.0, 0.0); }
   else { w = vec3(-t.z, 1.0 - t.y, 1.0 - t.x); c0 = b + vec2(1.0, 1.0); c1 = b + vec2(1.0, 0.0); c2 = b + vec2(0.0, 1.0); }
-  vec4 a0 = textureGrad(s, uv + sHash(c0), dx, dy), a1 = textureGrad(s, uv + sHash(c1), dx, dy), a2 = textureGrad(s, uv + sHash(c2), dx, dy);
+  // a tap that would add under 4% is not fetched (most pixels sit well inside one cell): about half the reads, same picture
   w = pow(w, vec3(6.0)); w /= (w.x + w.y + w.z);
-  return a0 * w.x + a1 * w.y + a2 * w.z;
+  w = max(w - 0.04, 0.0); w /= (w.x + w.y + w.z);
+  vec4 r = vec4(0.0);
+  if (w.x > 0.0) r += textureGrad(s, uv + sHash(c0), dx, dy) * w.x;
+  if (w.y > 0.0) r += textureGrad(s, uv + sHash(c1), dx, dy) * w.y;
+  if (w.z > 0.0) r += textureGrad(s, uv + sHash(c2), dx, dy) * w.z;
+  return r;
 }
 vec3 texAvg(sampler2D s){ return max(textureLod(s, vec2(0.5), 9.0).rgb, vec3(0.04)); }
 vec3 detailMul(vec3 tx, vec3 avg, float k){ return mix(vec3(1.0), clamp(tx / avg, vec3(0.35), vec3(1.9)), k); }
@@ -96,11 +101,13 @@ if (uTexMix.x > 0.0) {
 }
 
 vec3 t_floor = mix(SRGB(88.,70.,40.), SRGB(140.,112.,62.), t_f1);
+if (t_wood > 0.12) {   // the floor of the wood is mixed in only there
 t_floor = mix(t_floor, SRGB(190.,160.,84.), smoothstep(0.62, 0.8, fbm2(t_p * 0.18)) * 0.7);
 t_floor = mix(t_floor, SRGB(98.,108.,54.), smoothstep(0.66, 0.8, fbm2(t_p * 0.07 + 5.0)) * 0.5);
+}
 t_floor *= 0.85 + 0.3 * t_f2 * t_fd;
 t_floor = mix(t_floor, SRGB(222.,216.,198.), step(0.972, h12(floor(t_p * 9.0))) * t_fd * 0.6);
-if (uTexMix.z > 0.0) t_floor *= detailMul(stoch(uTexFloor, t_p * 0.23).rgb, texAvg(uTexFloor), 0.95);
+if (uTexMix.z > 0.0 && t_wood > 0.12) t_floor *= detailMul(stoch(uTexFloor, t_p * 0.23).rgb, texAvg(uTexFloor), 0.95);
 
 vec3 t_turf = mix(SRGB(142.,134.,68.), SRGB(200.,176.,96.), t_m1) * (0.92 + 0.16 * t_f1);
 vec3 t_b = pow(abs(t_n), vec3(5.0)); t_b /= (t_b.x + t_b.y + t_b.z);
@@ -123,7 +130,7 @@ t_reveal = max(t_reveal, smoothstep(0.6, 0.7, fbm2(t_p * 0.045 + 8.0)) * 0.5 * s
 vec3 t_ridgeC = mix(t_turf, t_chalk, t_reveal);
 
 float t_wf = smoothstep(55.0, 125.0, t_dist);
-float t_sw = swell(t_p);
+float t_sw = t_wf > 0.0 && t_wheat > 0.0 ? swell(t_p) : 0.5;   // only the far wheat sea shows it
 vec3 t_wh = mix(SRGB(205.,166.,70.), SRGB(240.,222.,152.), clamp(t_f1 * 0.8 + t_sw * 0.7 - 0.15, 0.0, 1.0));
 float t_str = vn(vec2(dot(t_p, vec2(-uWind.y, uWind.x)) * 1.15, dot(t_p, uWind.xy) * 0.09));
 t_wh *= (0.8 + 0.3 * t_str) * (0.86 + 0.26 * t_sw);
@@ -216,6 +223,7 @@ export class Terrain {
     g.setAttribute('aBiome', new THREE.BufferAttribute(d.bio, 4)); g.setAttribute('aMorph', new THREE.BufferAttribute(d.mor, 2)); g.setIndex(this.index);
     const s = t.size, cy = (d.minY + d.maxY) / 2; g.boundingSphere = new THREE.Sphere(new THREE.Vector3(s / 2, cy, s / 2), Math.hypot(s / 2, s / 2, (d.maxY - d.minY) / 2) + 2);
     const m = new THREE.Mesh(g, this.material); m.position.set(t.x0, 0, t.z0); m.matrixAutoUpdate = false; m.updateMatrix(); m.visible = false; m.frustumCulled = true; m.receiveShadow = false; m.castShadow = false;
+    m.renderOrder = 1;   // the costliest shader in the game: after grass, props and rocks, so what they hide is never shaded
     m.userData.tile = t; this.group.add(m); t.mesh = m; t.state = 2; t.minY = d.minY; t.maxY = d.maxY; this.dirty = true; this.stats.built++;
   }
   /** Walk the quadtree: returns true when the node's area is fully covered by ready tiles. */
@@ -303,6 +311,8 @@ export async function buildHeightTexture(jobs) {
   const parts = []; for (let r = 0; r < RES; r += rows) parts.push(jobs.run('hmap', [X0, X0, SIZE, RES, r, r + rows], 9000 + r).promise.then((a) => { for (let k = 0; k < a.length; k++) data[r * RES + k] = THREE.DataUtils.toHalfFloat(a[k]); }));
   for (let n = 0; n < 400 && jobs.sync; n++) { jobs.pump(8); await new Promise((r) => setTimeout(r, 0)); if (jobs.load === 0) break; }
   await Promise.all(parts);
+  let hMax = -1e4; for (let k = 0; k < data.length; k++) { const h = THREE.DataUtils.fromHalfFloat(data[k]); if (h > hMax) hMax = h; }
+  U.uHMax.value = hMax + 1.0;
   const tex = new THREE.DataTexture(data, RES, RES, THREE.RedFormat, THREE.HalfFloatType);
   tex.minFilter = tex.magFilter = THREE.LinearFilter; tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping; tex.needsUpdate = true; tex.generateMipmaps = false;
   U.uHeightTex.value = tex; U.uHRect.value.set(X0, X0, 1 / SIZE, 1 / SIZE); // zw = 1/size for BOTH axes (w was 0: every height-shadow march sampled row 0 = the ridge crest -> whole terrain shadowed at medium/high)
