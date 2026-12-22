@@ -24,11 +24,12 @@ export function createSettingsForm(settings, onChange) {
   const el = document.createElement('div'); el.className = 'fpsForm';
   const range = (k, label, min, max, step, fmt) => `<label><span>${label}</span><input data-k="${k}" type="range" min="${min}" max="${max}" step="${step}"><output data-o="${k}" data-f="${fmt}"></output></label>`;
   el.innerHTML = range('sens', 'Mouse', 0.3, 2.5, 0.05, 'x') + range('vol', 'Volume', 0, 1, 0.05, '%') + range('fov', 'Field of view', 55, 85, 1, 'd')
-    + '<label><span>Quality</span><select data-k="quality"><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="ultra">Ultra</option></select></label>'
+    + '<label><span>Quality</span><select data-k="quality"><option value="low">Low</option><option value="medium">Medium</option><option value="balanced">Balanced</option><option value="high">High</option><option value="ultra">Ultra</option></select></label>'
+    + '<label><span>Frame rate</span><select data-k="fps"><option value="30">30 fps</option><option value="60">60 fps</option><option value="0">Display</option></select></label>'
     + '<label><span>Invert Y</span><input data-k="invertY" type="checkbox"></label>';
   const show = () => { for (const o of el.querySelectorAll('output')) { const v = settings[o.dataset.o], f = o.dataset.f; o.textContent = f === '%' ? Math.round(v * 100) + '%' : f === 'x' ? v.toFixed(2) : v + '°'; } };
   const sync = () => { for (const i of el.querySelectorAll('[data-k]')) { if (i.type === 'checkbox') i.checked = settings[i.dataset.k]; else i.value = settings[i.dataset.k]; } show(); };
-  el.addEventListener('input', (e) => { const i = e.target, k = i.dataset?.k; if (!k) return; onChange(k, i.type === 'checkbox' ? i.checked : i.type === 'range' ? +i.value : i.value); show(); });
+  el.addEventListener('input', (e) => { const i = e.target, k = i.dataset?.k; if (!k) return; onChange(k, i.type === 'checkbox' ? i.checked : i.type === 'range' || k === 'fps' ? +i.value : i.value); show(); });
   sync();
   return { el, sync };
 }

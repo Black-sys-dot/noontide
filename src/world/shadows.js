@@ -14,6 +14,22 @@ const PRESETS = {
   high: { n: 3, size: 2048, dist: 360, every: [1, 3, 6, 10] },
   ultra: { n: 4, size: 4096, dist: 560, every: [1, 2, 5, 8] },
 };
+/* the march of shaderlib.hfShadow from every point of the ground, stored: it only changes with the sun */
+const HS_SIZE = 1024;
+const HS_FRAG = /* glsl */`
+uniform sampler2D uHeightTex; uniform vec4 uHRect; uniform vec3 uSunDirW; uniform float uHMax; varying vec2 vUv;
+void main(){
+  vec2 xz = uHRect.xy + vUv / uHRect.zw; vec3 wp = vec3(xz.x, texture2D(uHeightTex, vUv).r, xz.y), L = uSunDirW;
+  vec2 vis = vec2(1.0); float t = 2.5;
+  for (int i = 0; i < 16; i++) {
+    vec3 p = wp + L * t; vec2 uv = (p.xz - uHRect.xy) * uHRect.zw;
+    if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0 || p.y > min(uHMax + 0.03 * t, 300.0)) break;
+    float h = texture2D(uHeightTex, uv).r;
+    vis = min(vis, smoothstep(vec2(-0.2), vec2(0.5 + t * 0.03), vec2(p.y + 0.6 - h, p.y + 3.5 - h)));
+    t += max(2.0, t * 0.3);
+  }
+  gl_FragColor = vec4(vis, 0.0, 1.0);
+}`;
 const PAD = 0.15, FOREIGN_LAYER = 3, ZEXT_TABLE = [90, 115, 140, 140];
 
 function makeRT(size) {
@@ -55,6 +71,19 @@ export class ShadowRig {
     U.uSM0.value = this.rts[0].depthTexture; U.uSM1.value = this.rts[1].depthTexture; U.uSM2.value = this.rts[2].depthTexture; U.uSM3.value = this.rts[3].depthTexture;
     U.uSInfo.value.y = 1 / this.cfg.size; for (const s of this.state) { s.ready = false; s.last = -999; }
   }
+  _bakeHills(renderer) {
+    const L = U.uSunDirW.value;
+    if (!U.uHeightTex.value || (this.hs && this.hs.sun.dot(L) > 0.999995 && this.hs.height === U.uHeightTex.value)) return;   // ~0.2 degrees
+    if (!this.hs) {
+      const rt = new THREE.WebGLRenderTarget(HS_SIZE, HS_SIZE, { depthBuffer: false, generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+      const mat = new THREE.ShaderMaterial({ uniforms: { uHeightTex: U.uHeightTex, uHRect: U.uHRect, uSunDirW: U.uSunDirW, uHMax: U.uHMax }, vertexShader: 'varying vec2 vUv; void main(){ vUv = position.xy * 0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0); }', fragmentShader: HS_FRAG, depthTest: false, depthWrite: false });
+      const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat); quad.frustumCulled = false;
+      const scene = new THREE.Scene(); scene.add(quad);
+      this.hs = { rt, scene, cam: new THREE.Camera(), sun: new THREE.Vector3(), height: null };
+    }
+    const prev = renderer.getRenderTarget(); renderer.setRenderTarget(this.hs.rt); renderer.render(this.hs.scene, this.hs.cam); renderer.setRenderTarget(prev);
+    this.hs.sun.copy(L); this.hs.height = U.uHeightTex.value; U.uHsTex.value = this.hs.rt.texture; U.uHsOn.value = 1;
+  }
   addCaster(o) { this.root.add(o); }
   removeCaster(o) { this.root.remove(o); }
   /** Splits (view depth) for cascade i of n over [near, far]. */
@@ -71,6 +100,7 @@ export class ShadowRig {
     if (now - this.lastHook < 2) return; this.lastHook = now; this.frame++;
     const L = U.uSunDirW.value; const sunUp = THREE.MathUtils.clamp(L.y * 3.0, 0, 1); U.uSInfo.value.w = sunUp;
     if (!this.enabled || L.y < 0.03) { U.uSInfo.value.x = 0; return; }
+    this._bakeHills(renderer);
     const cfg = this.cfg, n = cfg.n; U.uSInfo.value.x = n; U.uSInfo.value.z = cfg.dist;
     if (now - this.foreignT > 1000) { this.foreignT = now; this._scanForeign(scene); }
     const fov = THREE.MathUtils.degToRad(camera.fov), th = Math.tan(fov / 2), tw = th * camera.aspect;

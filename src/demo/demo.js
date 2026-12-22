@@ -56,7 +56,7 @@ const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.1, 30
 // ground = heightfield + sculpt (rises/hollows) + micro-relief; EVERY height in this file (props, Surveyor, camera clamp, grass roots) goes through it
 const ground = createGround(), layout = buildLayout(); ground.setSculpt(layout.sculpt); ground.setPaths(layout.paths); ground.setClearings(layout.clearings);
 const heightAt = ground.height;
-state.settings.quality = ['low', 'medium', 'high', 'ultra'].includes(Q.get('q')) ? Q.get('q') : readSettings().quality;
+state.settings.quality = ['low', 'medium', 'balanced', 'high', 'ultra'].includes(Q.get('q')) ? Q.get('q') : readSettings().quality;
 state.time.hour = Q.has('t') ? +Q.get('t') : 10.5;
 state.player.pos = [START.x, heightAt(START.x, START.z), START.z]; state.player.dread = 0;
 
@@ -71,7 +71,7 @@ bus.on(EV.QUALITY_CHANGE, ({ settings }) => mm.onQuality(settings));
 addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); quality.apply(); });
 window.noontide = ctx;
 
-for (const k of [state.settings.quality, 'high', 'ultra']) config.QUALITY[k].cloudSteps = num('csteps', 128); // demo: dense march + blue-noise jitter = no visible step banding
+for (const k of [state.settings.quality, 'balanced', 'high', 'ultra']) config.QUALITY[k].cloudSteps = num('csteps', 128); // demo: dense march + blue-noise jitter = no visible step banding
 setMsg('building terrain, sky and clouds...');
 await mm.initAll();
 bus.emit(EV.BOOT_DONE, {});
@@ -92,7 +92,7 @@ R.setWeather({ coverage: LOOK.cover }); R.update(60); // (one long step: the clo
   R.atmosphere.update = function (...a) { const o = au.apply(this, a), k = o.W * o.sunUp; o.zenith[0] *= 1 - 0.28 * k; o.zenith[1] *= 1 - 0.10 * k; o.zenith[2] *= 1 + 0.12 * k; return o; };
 }
 const ao = createAO(R.post, camera); // depth-only SSAO / contact shadow (lighting.js), high + ultra tiers
-const aoSync = () => ao.set(!Q.has('noao') && (quality.preset === 'high' || quality.preset === 'ultra')); aoSync(); bus.on(EV.QUALITY_CHANGE, aoSync);
+const aoSync = () => ao.set(!Q.has('noao') && (['balanced', 'high', 'ultra'].includes(quality.preset))); aoSync(); bus.on(EV.QUALITY_CHANGE, aoSync);
 const SHADE_SKY = new THREE.Color(0.36, 0.42, 0.95), HAZE = new THREE.Color();
 // mid-morning / late afternoon the low warm key on straw albedo turns everything mustard: pull the key toward cream (same luminance). 0 at 6:00, 12:00, 19:00.
 const CREAM = new THREE.Color(1.0, 0.94, 0.92), WHITEN = new THREE.Color(), TMP_C = new THREE.Color();
@@ -138,6 +138,7 @@ float pomH(vec2 p, float lod){
 }`;
 // relief (steep parallax) march in world space: 6..14 steps by view angle, 8.5 cm deep, only within ~17 m of the camera; refines with a linear intersection
 const POM_BODY = /* glsl */`vec2 t_p = vWPos.xz;
+float t_pd = pathDist(vWPos.xz);   // a loop over every trail segment: once per pixel, not three times
 float t_hh = 0.5, t_cav = 1.0, t_ocx = 1.0;
 {
   float dcam = length(vWPos - cameraPosition); float pk = 1.0 - smoothstep(7.0, 17.0, dcam);
@@ -154,16 +155,19 @@ float t_hh = 0.5, t_cav = 1.0, t_ocx = 1.0;
 setMsg('loading photoscanned ground...');
 const ph = {};
 try {
-  [ph.soil, ph.soilN, ph.grass, ph.grassN, ph.rock, ph.rockN, ph.grassH, ph.soilH] = await Promise.all([
-    phTex('sand_01/sand_01_diff_2k.jpg', true), phTex('sand_01/sand_01_nor_gl_2k.jpg', false),
+  [ph.soil, ph.grass, ph.grassN, ph.rock, ph.grassH, ph.soilH] = await Promise.all([
+    phTex('sand_01/sand_01_diff_2k.jpg', true),
     phTex('grass_ground/grass_ground_diff_2k.jpg', true), phTex('grass_ground/grass_ground_nor_gl_2k.jpg', false),
-    phTex('rock_boulder_dry/rock_boulder_dry_diff_2k.jpg', true), phTex('rock_boulder_dry/rock_boulder_dry_nor_gl_2k.jpg', false),
+    phTex('rock_boulder_dry/rock_boulder_dry_diff_2k.jpg', true),
     phTex('grass_ground/grass_ground_disp_2k.jpg', false), phTex('sand_01/sand_01_disp_2k.jpg', false),
   ]);
 } catch (e) { console.warn('[demo] polyhaven textures missing, terrain keeps the Modal textures', e); }
 {
   const tu = W.visual.terrain.texU;
-  if (ph.soil) { tu.uTexSoil.value = ph.soil; tu.uTexSoilN.value = ph.soilN; tu.uTexChalk.value = ph.rock; tu.uTexChalkN.value = ph.rockN; tu.uTexMix.value.x = 1; tu.uTexMix.value.y = 1; }
+  // the world's own soil and chalk sets are the look of the ground (they used to win a load race); the photoscans only stand in when a set is missing
+  const own = await W.visual.terrain.texReady;
+  if (ph.soil && !own?.soil) { tu.uTexSoil.value = ph.soil; tu.uTexSoilN.value = await phTex('sand_01/sand_01_nor_gl_2k.jpg', false); tu.uTexMix.value.x = 1; }
+  if (ph.rock && !own?.chalk) { tu.uTexChalk.value = ph.rock; tu.uTexChalkN.value = await phTex('rock_boulder_dry/rock_boulder_dry_nor_gl_2k.jpg', false); tu.uTexMix.value.y = 1; }
   const tm = W.visual.terrain.material, prev = tm.onBeforeCompile;
   tm.onBeforeCompile = (sh, rr) => {
     prev(sh, rr);
@@ -190,7 +194,7 @@ try {
   float t_dr = smoothstep(0.2, 0.95, fieldAt(t_p).g) * (1.0 - smoothstep(80.0, 118.0, t_dv));
   t_alb = mix(t_alb, vec3(0.23, 0.135, 0.032) * (0.6 + 0.8 * vn(t_p * 3.1)), t_dr * 0.72);
   // far hills: broad dark scrub blotches for readable shapes, and a calmer (less acid) tone toward the horizon
-  float t_scr = smoothstep(0.56, 0.7, fbm2(t_p * 0.028 + 3.0) * 0.7 + fbm2(t_p * 0.13) * 0.3) * smoothstep(70.0, 170.0, t_dv);
+  float t_scr = 0.0; if (t_dv > 70.0) t_scr = smoothstep(0.56, 0.7, fbm2(t_p * 0.028 + 3.0) * 0.7 + fbm2(t_p * 0.13) * 0.3) * smoothstep(70.0, 170.0, t_dv);
   t_alb = mix(t_alb, vec3(0.085, 0.09, 0.045), t_scr * 0.65);
   t_alb = mix(t_alb, mix(vec3(dot(t_alb, vec3(0.3, 0.6, 0.1))), t_alb, 0.72), smoothstep(160.0, 700.0, t_dv));
   float t_near = 1.0 - smoothstep(5.0, 16.0, t_dv);
@@ -198,7 +202,7 @@ try {
     vec2 fa = vec2(t_p.x * 0.8 + t_p.y * 0.6, t_p.y * 0.8 - t_p.x * 0.6), fb = vec2(t_p.x * 0.25 - t_p.y * 0.97, t_p.x * 0.97 + t_p.y * 0.25);
     float f1 = smoothstep(0.68, 0.84, vn(fa * vec2(9.0, 75.0) + vn(t_p * 3.0) * 2.0)), f2 = smoothstep(0.7, 0.86, vn(fb * vec2(11.0, 68.0) + vn(t_p * 4.0) * 2.0));
     float gr = vn(t_p * 38.0), cr = smoothstep(0.76, 0.86, vn(t_p * 21.0 + 7.0));
-    float soilK = 1.0 - smoothstep(uPathCfg.y * 0.5, uPathCfg.y * 1.3, pathDist(vWPos.xz));
+    float soilK = 1.0 - smoothstep(uPathCfg.y * 0.5, uPathCfg.y * 1.3, t_pd);
     t_alb *= mix(1.0, 0.76 + 0.48 * gr, t_near);
     t_alb = mix(t_alb, vec3(0.46, 0.30, 0.085), max(f1, f2) * 0.45 * t_near * (1.0 - soilK));
     t_alb = mix(t_alb, vec3(0.42, 0.34, 0.18), cr * 0.4 * t_near);
@@ -206,7 +210,7 @@ try {
   ${FLORA ? `{ // wheat drifts continue past the last card ring
     float wf = vn(t_p * 0.055) * 0.62 + vn(t_p * 0.17 + 7.0) * 0.28 + vn(t_p * 0.61 + 3.0) * 0.1;
     float wp = smoothstep(0.43, 0.57, wf) * (1.0 - smoothstep(0.16, 0.3, t_slope)), wk = wp * smoothstep(80.0, 112.0, t_dv);
-    t_alb = mix(t_alb, vec3(0.19, 0.145, 0.05) * (0.8 + 0.4 * vn(t_p * 5.0)), wp * (1.0 - wk) * 0.55 * smoothstep(2.0, 5.0, pathDist(vWPos.xz)));   // litter and stem shade inside a patch
+    t_alb = mix(t_alb, vec3(0.19, 0.145, 0.05) * (0.8 + 0.4 * vn(t_p * 5.0)), wp * (1.0 - wk) * 0.55 * smoothstep(2.0, 5.0, t_pd));   // litter and stem shade inside a patch
     t_alb = mix(t_alb, vec3(0.33, 0.25, 0.09) * (0.7 + 0.6 * swell(t_p)), wk * 0.7);
   }` : ''}
   // the far plain sinks into a warm-to-violet haze instead of bleaching to white
@@ -248,6 +252,9 @@ diffuseColor.rgb = t_alb;`);
     rep2('t_soilN = stoch(uTexSoilN, t_p * 0.21).xyz * 2.0 - 1.0;', 't_soilN = (stoch(uTexSoilN, t_p * 0.27).xyz * 2.0 - 1.0) * 0.8 + (stoch(uPhGrassN, t_p * 0.62).xyz * 2.0 - 1.0) * 0.5;');
     rep2('vec3 t_turf = mix(SRGB(142.,134.,68.), SRGB(200.,176.,96.), t_m1) * (0.92 + 0.16 * t_f1);', 'vec3 t_turf = t_steppe * vec3(0.97, 0.95, 0.90);');
     // chalk: no painted strata stripes / dark bands / blue cast; photographic limestone, desaturated and lifted so it reads pale and chalky
+    // chalk only ever shows on far, steep ridge ground (t_reveal below): elsewhere its noise and six texture reads are skipped
+    rep2('float t_cx = fbm2(', 'bool t_ck = t_ridge > 0.04 && t_slope > 0.05 && t_dist > 60.0;\nfloat t_cx = 0.0, t_cy = 0.0, t_cz = 0.0; if (t_ck) t_cx = fbm2(');
+    rep2('if (uTexMix.y > 0.0) {', 'if (uTexMix.y > 0.0 && t_ck) {');
     rep2('t_chalk *= 0.93 + 0.07 * sin(vWPos.y * 2.3 + t_cn * 5.0);', '');
     rep2('t_chalk = mix(t_chalk, SRGB(92.,90.,84.), smoothstep(0.9, 0.97, sin(vWPos.y * 1.15 + t_cx * 3.0)) * 0.5);', '');
     rep2('t_chalk *= mix(vec3(0.8, 0.9, 0.93), vec3(1.0), smoothstep(0.2, 0.6, t_cn));', '');
@@ -256,10 +263,11 @@ diffuseColor.rgb = t_alb;`);
   t_chalk = mix(vec3(dot(t_chalk, vec3(0.333))) * vec3(0.82, 0.76, 0.62), rc * vec3(1.12, 1.04, 0.86), 0.75) * detailMul(txB, texAvg(uTexChalk), 0.3);
 }`);
     // hills = grassy steppe; chalk/rock only on steep faces (no ridge-wide white, no strata stripes)
-    rep2('float t_reveal = smoothstep(0.11, 0.2, t_slope + (t_m2 - 0.5) * 0.07);', 'float t_strata = smoothstep(0.3, 0.8, sin(vWPos.y * 0.5 + fbm2(t_p * 0.022) * 17.0 + fbm2(t_p * 0.11) * 3.0) * 0.5 + 0.5 + (fbm2(t_p * 0.16) - 0.5) * 1.3); float t_reveal = smoothstep(0.14, 0.27, t_slope + (fbm2(t_p * 0.035) - 0.5) * 0.18) * smoothstep(0.45, 0.85, t_strata) * smoothstep(0.38, 0.62, fbm2(t_p * 0.012 + 19.0)) * smoothstep(60.0, 110.0, length(vWPos - cameraPosition)); // broken chalk ledges on the steep flanks');
+    rep2('float t_reveal = smoothstep(0.11, 0.2, t_slope + (t_m2 - 0.5) * 0.07);', 'float t_strata = 0.0, t_reveal = 0.0; if (t_slope > 0.05 && t_dist > 60.0) { t_strata = smoothstep(0.3, 0.8, sin(vWPos.y * 0.5 + fbm2(t_p * 0.022) * 17.0 + fbm2(t_p * 0.11) * 3.0) * 0.5 + 0.5 + (fbm2(t_p * 0.16) - 0.5) * 1.3); t_reveal = smoothstep(0.14, 0.27, t_slope + (fbm2(t_p * 0.035) - 0.5) * 0.18) * smoothstep(0.45, 0.85, t_strata) * smoothstep(0.38, 0.62, fbm2(t_p * 0.012 + 19.0)) * smoothstep(60.0, 110.0, length(vWPos - cameraPosition)); } // broken chalk ledges on the steep flanks');
     rep2('t_reveal = max(t_reveal, smoothstep(0.6, 0.7, fbm2(t_p * 0.045 + 8.0)) * 0.5 * smoothstep(0.1, 0.5, t_ridge));', '');
     rep2('vec3 t_ridgeC = mix(t_turf, t_chalk, t_reveal);', 'vec3 t_ridgeC = mix(t_turf * vec3(0.93, 0.93, 0.76), t_chalk, t_reveal);');
     rep2('nd.y += cos(vWPos.y * 2.3 + t_cn * 5.0) * 0.07 * t_reveal * smoothstep(0.1, 0.25, t_slope) * (1.0 - smoothstep(60.0, 400.0, t_dist));', '');
+    f = f.replace('return texture(uHsTex, guv).r;', 'return texture(uHsTex, guv).g;');
     f = f.replace('p.y + 0.6 - h', 'p.y + 3.5 - h'); // the drawn hills are de-terraced: give the heightfield march slack so it cannot paint black slivers
     sh.fragmentShader = f;
   };
@@ -750,16 +758,26 @@ function shotFinish() {
   const fps = (1000 / fpsEma).toFixed(1); document.title = `fps ${fps}`;
   im.decode().catch(() => {}).then(() => { document.body.appendChild(im); $('view').style.display = 'none'; fetch(`/__shot_ready?fps=${fps}&cover=${encodeURIComponent(window.__demo?.grass?.() ?? '')}`).catch(() => {}); });
 }
+let nextAt = 0;
 renderer.setAnimationLoop(frame);
 function frame(now) {
   if (!running) return;
+  // frame cap: the player's setting; 30 in the menus and title and while the window is not focused; nothing while it is hidden
+  let cap = 0;
+  if (!SHOT || Q.has('captest')) {   // ?captest=<fps>: the cap in a headless run
+    if (document.hidden) return;
+    cap = Q.has('captest') ? num('captest', 60) : fps?.paused || !document.hasFocus() ? 30 : (window.__fpsCap ?? 60);
+    // the wide margin (0.4 of a step): a late frame must not cost the next one too
+    if (cap) { const step = 1000 / cap; if (now < nextAt - step * 0.4) return; nextAt = Math.max(nextAt + step, now + step - 4); }
+  }
   const ms = now - last; last = now; const dt = window.__fpsPaused ? 0 : Math.min(ms / 1000, 0.1);
-  if (!window.__fpsPaused) { const was = quality.drs; quality.tick(ms); if (quality.drs !== was && Q.has('perf')) console.warn(`[drs] ${was.toFixed(2)} -> ${quality.drs.toFixed(2)} ema ${quality.ema.toFixed(1)} ms`); } tNow += dt; fpsEma += (Math.min(ms, 100) - fpsEma) * 0.05;
+  if (!window.__fpsPaused && cap !== 30) { const was = quality.drs; quality.tick(ms); if (quality.drs !== was && Q.has('perf')) console.warn(`[drs] ${was.toFixed(2)} -> ${quality.drs.toFixed(2)} ema ${quality.ema.toFixed(1)} ms`); } tNow += dt; fpsEma += (Math.min(ms, 100) - fpsEma) * 0.05;   // (a 30 fps cap is not a slow frame)
   if (DEBUG) renderer.info.reset();
   // time of day: [ ] scrub (hold), slider, T = auto
   const sc = (keys.has('BracketRight') ? 1 : 0) - (keys.has('BracketLeft') ? 1 : 0);
   if (sc || autoTime) { state.time.hour = THREE.MathUtils.clamp(state.time.hour + (sc ? sc * 1.1 : 0.25) * dt, 4.5, 20); if (autoTime && state.time.hour >= 20) state.time.hour = 4.5; hourEl.value = state.time.hour; clockEl.textContent = fmtClock(state.time.hour); }
   if (viewTitleT > 0 && (viewTitleT -= dt) <= 0) $('view').style.opacity = 0;
+  if (SHOT && shotArmed) { if (shotFrames === 0) C.yaw += num('turn', 0); C.yaw += num('spin', 0); }   // test only: ?turn=<rad> once, ?spin=<rad per frame>
   autoDrive(dt); stepPlayer(dt); stepCamera(dt); state.player.pos[0] = P.x; state.player.pos[1] = P.y; state.player.pos[2] = P.z;
   stepCreatures(dt, tNow);
   { const cp = camera.position, jump = Math.hypot(cp.x - fieldCam.x, cp.z - fieldCam.z) > 24; ground.update(cp.x, cp.z, jump ? 1e9 : 8); if (jump || ground.dirty) { fieldCam.x = cp.x; fieldCam.z = cp.z; }

@@ -19,8 +19,10 @@ def unwrap(objs, angle=62, margin=0.002):
     bpy.ops.object.mode_set(mode='OBJECT')
 
 
-def bake(objs, res, outdir, prefix, big=None):
-    """big: {material_key: scale} — UV islands of those materials get more texels"""
+def bake(objs, res, outdir, prefix, big=None, contact=None):
+    """big: {material_key: scale} — UV islands of those materials get more texels
+    contact: {occluders, arm, actions, distance} — a second, short-range AO with the armature posed against those objects
+    (the soft shadow where fingers press on the grip). Without it, occluders never appear in the bake."""
     sc = bpy.context.scene
     sc.render.engine = 'CYCLES'
     cy = sc.cycles
@@ -63,7 +65,28 @@ def bake(objs, res, outdir, prefix, big=None):
     def pixels(im):
         a = np.empty(res * res * 4, dtype=np.float32); im.pixels.foreach_get(a); return a.reshape(res, res, 4)
 
+    occ = contact['occluders'] if contact else []
+    for o in occ: o.hide_render = True
     ao = img('ao', 'Non-Color'); run(ao, 'AO', 48)
+    near = None
+    if contact:
+        arm = contact['arm']; arm.animation_data_create()
+        for name in contact['actions']:          # pose the hands (one action per hand), keep the values, drop the action
+            a = bpy.data.actions[name]; arm.animation_data.action = a
+            if hasattr(a, 'slots') and a.slots: arm.animation_data.action_slot = a.slots[0]
+            sc.frame_set(1); bpy.context.view_layer.update()
+            vals = [(pb, pb.rotation_quaternion.copy(), pb.location.copy()) for pb in arm.pose.bones]
+            arm.animation_data.action = None
+            for pb, q, l in vals: pb.rotation_quaternion = q; pb.location = l
+        for o in occ: o.hide_render = False
+        old = sc.world
+        w = bpy.data.worlds.new('contact'); sc.world = w; w.light_settings.distance = contact['distance']
+        near = img('contact', 'Non-Color'); run(near, 'AO', 64)
+        if os.environ.get('CONTACT_DBG'): near.filepath_raw = os.path.join(outdir, 'contact.png'); near.file_format = 'PNG'; near.save()
+        sc.world = old
+        for o in occ: o.hide_render = True
+        for pb in arm.pose.bones: pb.rotation_quaternion = (1, 0, 0, 0); pb.location = (0, 0, 0)
+        bpy.context.view_layer.update()
     # albedo: bake with metallic zeroed, otherwise metals bake black
     saved = []
     for m in mats:
@@ -90,6 +113,8 @@ def bake(objs, res, outdir, prefix, big=None):
     a, o_, r, mt = pixels(alb), pixels(ao), pixels(rgh), pixels(met)
     shade = 0.45 + 0.55 * np.clip(o_[..., :1], 0, 1)
     a[..., :3] *= shade ** 0.45          # soft AO, applied to the sRGB-encoded albedo
+    if near is not None:
+        a[..., :3] *= 0.45 + 0.55 * np.clip(pixels(near)[..., :1], 0, 1) ** 1.2
     alb.pixels.foreach_set(a.ravel())
     orm = img('orm', 'Non-Color')
     p = np.ones((res, res, 4), dtype=np.float32)

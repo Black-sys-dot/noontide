@@ -72,7 +72,9 @@ export function rockGeo(seed, detail, flat = 0.62, rough = 0.22) {
 }
 
 /* ------------------------------------------------------------------------------------------------ shaders */
+// an instance that is not drawn: all its vertices leave the clip volume and the rest of the shader is not run
 const COV_HEAD = /* glsl */`
+#define COV_SKIP { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
 ${GROUND_GLSL}
 ${FIELD_GLSL}
 uniform vec4 uCov;       // x cell, y grid, z fade radius, w density scale
@@ -90,6 +92,9 @@ vec2 gWc = cBase + mod(aCell - cBase, uCov.y);
 vec2 gP = (gWc + aRnd.xy) * uCov.x;
 vec4 gF = fieldAt(gP);
 float gDist = length(gP - cameraPosition.xz);
+// most of the camera-centred grid is beside or behind the view: drop those instances before any further work (3 m bound, more than any plant reaches)
+{ vec4 gClip = projectionMatrix * viewMatrix * vec4(gP.x, gF.r + 0.6, gP.y, 1.0);
+  if (gClip.w < -3.0 || abs(gClip.x) > gClip.w + 3.0 * projectionMatrix[0][0] || abs(gClip.y) > gClip.w + 3.0 * projectionMatrix[1][1]) COV_SKIP }
 float gObjEx = 1.0;
 for (int i = 0; i < ${OBJ_MAX}; i++) {
   vec4 o = uObj[i]; if (o.z <= 0.0) continue;
@@ -112,6 +117,7 @@ function bladeVS() {
     vHead: COV_HEAD + BLADE_HEAD,
     vNormal: /* glsl */`
 ${PLACE}
+if (gSc < 1e-3) COV_SKIP
 float gT = aBlade.x;
 float gHv = mix(0.75, 1.25, gR5) * mix(0.55, 1.3, smoothstep(0.15, 1.0, gDens));      // drift cores stand tall, open ground stays short
 vec3 gL = position + aSide * (1.0 + gDist * 0.06);
@@ -148,6 +154,7 @@ function rockVS() {
     vHead: COV_HEAD,
     vNormal: /* glsl */`
 ${PLACE}
+if (gSc < 1e-3) COV_SKIP
 float gSz = gSc;
 vec3 gq = position * vec3(1.0, 1.0, 1.0) * gSz;
 float gTilt = (gR5 - 0.5) * 0.5, gTilt2 = (gR6 - 0.5) * 0.5;
@@ -219,6 +226,7 @@ function cardVS(flowers) {
 ${PLACE}
 float gDrift = ${flowers ? 'smoothstep(0.62, 0.76, vn(gP * 0.085 + 11.0)) * smoothstep(0.06, 0.4, gDens)' : 'smoothstep(0.35, 0.85, gDens) * smoothstep(0.16, 0.5, vn(gP * 0.11 + 4.0))'};
 float gH = mix(uCovS.x, uCovS.y, gR6) * (0.6 + 0.75 * fract(aRnd.w * 17.0) * fract(aRnd.w * 17.0) + 0.25 * vn(gP * 0.16)) * step(aRnd.z, gDrift * uCov.w * smoothstep(12.5, 15.5, length(gP - vec2(${CAMP.x.toFixed(1)}, ${CAMP.z.toFixed(1)})))) * step(0.01, gObjEx) * gFade * smoothstep(1.4, 3.6, length(gP - cameraPosition.xz));
+if (gH < 1e-3) COV_SKIP
 float gFar = smoothstep(18.0, 60.0, gDist);
 float gWid = gH * (0.85 + 1.5 * gFar) * mix(0.6, 1.3, fract(aRnd.w * 41.0));                                     // far cards spread wider: continuous coverage with few instances
 vec2 gXZ = gRot * position.xz * gWid; float gY = position.y * gH;
@@ -268,6 +276,7 @@ float wOn = step(aRnd.z, wDrift * 2.4) * wClear * step(0.01, gObjEx);
 float wTall = min(mix(0.42, 0.95, smoothstep(0.0, 0.8, wDrift)) * (0.68 + 0.52 * smoothstep(0.22, 0.78, vn(gP * 0.16 + 2.0))) * mix(0.88, 1.12, gR6), 1.02);
 float wD = gDist + (aRnd.w - 0.5) * 2.5;
 float wH = wTall * wOn * gFade * smoothstep(uWL.x, uWL.y, wD) * (1.0 - smoothstep(uWL.z, uWL.w, wD));
+if (wH < 0.03) COV_SKIP
 // the wind as a large moving swell: the field leans and brightens in rolling bands
 float wSw = swell(gP);
 vec2 wSway = uWind.xy * (0.05 + (wSw - 0.4) * (0.22 + 0.5 * uWind.z));
@@ -286,7 +295,6 @@ vec3 wq = position; wq.xz = gRot * wq.xz * 1.18;
 float wBend = aCol.a;
 float wFl = sin(uTime * 2.6 + aRnd.w * 40.0 + position.x * 9.0) * 0.012 * wBend;
 vec3 gLocal = vec3(gP.x + wq.x + (wSway.x + wFl) * wBend * wH, gF.r + wq.y * wH * (1.0 - 0.45 * gPush) * smoothstep(0.2, 0.9, gDist) - length(wSway) * 0.3 * wBend * wH - 0.02, gP.y + wq.z + (wSway.y + wFl) * wBend * wH);
-if (wH < 0.03) gLocal = vec3(0.0, -1e4, 0.0);
 vec2 wN = gRot * normal.xz; vec3 objectNormal = normalize(vec3(wN.x, normal.y, wN.y)); vPN = objectNormal;
 vUp = normalize(vec3(gF.r - fieldAt(gP + vec2(1.5, 0.0)).r, 1.5, gF.r - fieldAt(gP + vec2(0.0, 1.5)).r));
 vCol = aCol.rgb * wTint; vUvR = uv;
@@ -307,7 +315,6 @@ float wW = 1.4 * mix(0.85, 1.2, fract(aRnd.w * 41.0)) * (1.0 + 0.55 * gFar);
 float wB = position.y * position.y;
 vec2 wXZ = gP + wR * position.x * wW + wSway * wB * wH + wToC * (fract(gR6 * 9.0) - 0.5) * position.y * 0.3;
 vec3 gLocal = vec3(wXZ.x, gF.r + position.y * 1.4 * wH - length(wSway) * 0.3 * wB * wH - 0.04, wXZ.y);
-if (wH < 0.03) gLocal = vec3(0.0, -1e4, 0.0);
 vec3 objectNormal = vec3(0.0, 1.0, 0.0); vPN = objectNormal;
 vUp = normalize(vec3(gF.r - fieldAt(gP + vec2(1.5, 0.0)).r, 1.5, gF.r - fieldAt(gP + vec2(0.0, 1.5)).r));
 float wK = floor(gR5 * 7.999), wU = fract(gR6 * 7.0) > 0.5 ? 1.0 - uv.x : uv.x;

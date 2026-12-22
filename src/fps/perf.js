@@ -1,14 +1,16 @@
 /**
  * ?perf: frame-time and CPU cost of the FPS layer, logged through console.warn. After warm-up it runs phases of 150 frames, each
  * with one part switched off (CPU timers cannot see GPU cost; the difference between phases can). Use with scripts/shot.mjs:
- *   --views none --timeout 60 --extra "perf&warm=1500"   (optional &perfphases=all,vm,... and &perfsync: wait for the GPU each
+ *   --views none --timeout 60 --extra "perf&warm=1500"   (optional &perfphases=all,vm,..., &perfframes=N frames per phase (default 150) and &perfsync: wait for the GPU each
  *   frame with readPixels, for a render time that ignores the 60 Hz cap; it inflates the frame times, so read only the sync figure then)
  */
-const SETTLE = 40, FRAMES = 150;
+const SETTLE = 40;
+let FRAMES = 150;
 const pct = (a, p) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.min(s.length - 1, Math.floor(s.length * p))] : 0; };
 const f2 = (x) => x.toFixed(2);
 
 export function createPerf({ api, quest, EN, getLive, fx, Q, start }) {
+  FRAMES = +Q.get('perfframes') || 150;
   const names = (Q.get('perfphases') || 'all,vm,enemies,monsters,lights,hud,none,all').split(',');
   const off = new Set(), cpu = {}, frameCpu = {}, restore = [];
   let phase = -1, n = -80, last = 0, times = [], started = false, hooked = false;

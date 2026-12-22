@@ -130,7 +130,7 @@ console.error = ce; assert.deepEqual(errors, []);
   const throwing = { getItem() { throw new Error('denied'); }, setItem() { throw new Error('full'); }, removeItem() { throw new Error('denied'); } };
   assert.equal(readSave(throwing), null); assert.equal(writeSave(data, throwing), false); clearSave(throwing); assert.deepEqual(readSettings(throwing), DEFAULT_SETTINGS);
   assert.deepEqual(parseSettings('junk'), DEFAULT_SETTINGS);
-  assert.deepEqual(parseSettings('{"sens":99,"vol":-1,"quality":"insane","fov":200,"invertY":"yes"}'), { sens: 2.5, vol: 0, quality: 'high', fov: 85, invertY: false });
+  assert.deepEqual(parseSettings('{"sens":99,"vol":-1,"quality":"insane","fov":200,"invertY":"yes"}'), { sens: 2.5, vol: 0, quality: 'high', fov: 85, invertY: false, fps: 60 });
 }
 // ---- the Saint rule (GDD 7.2): they walk while the player is lit, watched or not; in shade they are stone
 {

@@ -234,8 +234,14 @@ out vec4 fragColor;
 uniform sampler2D uCloud;
 uniform vec2 uSize;      // low-res size in texels
 uniform float uOpacity;
+uniform vec3 cRight; uniform vec3 cUp; uniform vec3 cFwd; uniform vec2 cTan;   // the camera now
+uniform vec3 bRight; uniform vec3 bUp; uniform vec3 bFwd; uniform vec2 bTan;   // the camera the buffer was marched from (a little wider)
 void main(){
-  vec2 pos = vUv * uSize - 0.5;
+  // the buffer is marched every other frame: find this pixel's view direction in it, so the clouds never lag the look
+  vec2 ndc = vUv * 2.0 - 1.0;
+  vec3 rd = cFwd + ndc.x * cTan.x * cRight + ndc.y * cTan.y * cUp;
+  vec2 buv = vec2(dot(rd, bRight), dot(rd, bUp)) / (max(dot(rd, bFwd), 0.01) * bTan) * 0.5 + 0.5;
+  vec2 pos = buv * uSize - 0.5;
   vec2 fl = floor(pos); vec2 f = pos - fl;
   ivec2 mx = ivec2(uSize) - 1;
   ivec2 i0 = clamp(ivec2(fl), ivec2(0), mx), i1 = clamp(ivec2(fl) + 1, ivec2(0), mx);

@@ -127,7 +127,7 @@ export default function create(ctx) {
       await Promise.all([prime, hm]);
       lm = new Landmarks(ctx, api, rig, veg); group.add(lm.group); await lm.build(set).catch((e) => console.error('[world] landmarks', e));
       Promise.all([lm._glb('chalk_boulder'), lm._glb('chalk_cliff_slab')]).then(([a, b]) => { if (a || b) api.rockGLB = veg.useGLB(a, b); }).catch(() => {});
-      terrain.loadTextures().then((r) => { api.textures = r; }).catch(() => {});
+      terrain.texReady = terrain.loadTextures().then((r) => { api.textures = r; return r; }).catch(() => null);
       veg.update(cam, 0); veg.lastScan.set(1e9, 0, 0);
       api.bootMs = performance.now() - t0;
     },

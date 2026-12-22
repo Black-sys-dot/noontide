@@ -8,6 +8,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from kit import V, Mesh, ss, lerp, bezier
 import glove
+import fphand as FH
 from glove import RADIUS
 RADIUS['thumb'] = [0.0175, 0.0138, 0.0118, 0.0102]   # in this process only: the third-person build keeps its own
 SCALE = 0.955   # first-person hands, ~10% under the third-person ones so they do not dwarf the pistol
@@ -142,13 +143,14 @@ class Hand:
         for k in (0.25, 0.5, 0.75, 1.0):
             yield a.lerp(b, k), lerp(R[seg], R[seg + 1], k)
 
-    def finger(self, bvh, f, way, pads=None, touch=(1, 1, 1), skin=0.0012, keep=0.04, label=''):
+    def finger(self, bvh, f, way, pads=None, touch=(1, 1, 1), skin=0.0012, keep=0.04, label='', zlock=0.0):
         """hand-set waypoints, then a small local search so the segments touch the surface without digging in"""
         start = [V(w) for w in way]
 
         def cost(w):
             D, pts = self.aim(f, w, pads)
             c = keep * sum((a - b).length_squared for a, b in zip(w, start))
+            c += zlock * sum((pts[i + 1].z - start[i].z) ** 2 for i in range(3))      # keep a finger in its own row
             for s in range(3):
                 gaps = [sd(bvh, p) - r - skin for p, r in self.samples(f, pts, s)]
                 if s == 0 and f == 'thumb': gaps = gaps[2:]
@@ -240,62 +242,66 @@ def thenar(mesh, side, amount):
             mesh.v[i] = fr @ ((h + V((0, 0.25, -1.0)) * (amount * k * hand)) * SCALE)
 
 
-def web_wrap(gunb, left=-0.006):
-    """the fleshy web and heel of the right hand, moulded on the backstrap (a rigid palm cannot curve round it)"""
-    g = Mesh(); w = {'hand_R': 1.0}
-
-    def back(x, z):
-        h = gunb.ray_cast(V((x, -0.2, z)), V((0, 1, 0)))
-        return h[0].y if h[0] is not None and h[0].y < -0.02 else -0.055
-    rings = []
-    for z, k in ((-0.055, 0.30), (-0.048, 0.75), (-0.038, 0.95), (-0.027, 1.0), (-0.016, 1.0), (-0.007, 0.95), (0.000, 0.80), (0.005, 0.40)):
-        xs = [lerp(left, 0.022, i / 5) for i in range(6)]
-        y = {x: back(x, z) for x in xs}
-        e = y[0.022]
-        inner = [V((x, y[x] - 0.0006, z)) for x in y] + [V((0.0272, e + 0.004, z)), V((0.0285, e + 0.014, z))]
-        outer = [(0.046, e + 0.012), (0.047, e - 0.003), (0.038, e - 0.013 * k), (0.024, e - 0.016 * k), (0.011, y[xs[3]] - 0.013 * k),
-                 (lerp(left, 0.011, 0.35), y[xs[1]] - 0.008 * k), (left - 0.003, y[xs[0]] - 0.002)]
-        rings.append(inner + [V((a, b, z)) for a, b in outer])
-    n = len(rings[0])
-    g.loft(rings, w, lambda i, j: 'palm' if j in (0, 1) else 'glove', True, 'glove', 'glove')
-    g.tube([r[-3] + V((0, -0.0005, 0)) for r in rings[1:-1]], 0.0013, w, 'glow', sides=4)
-    return g
-
-
 # ------------------------------------------------------------------ RIGHT HAND: web high on the backstrap, forearm in line with the barrel
 # gun: backstrap y=-0.048..-0.057, front strap y=+0.015, grip half width 0.024, trigger guard floor z=-0.027, trigger blade y~0.04 z~0.003
 UP = V((0, 0.10, 0.995))
 RK, RF = V((0.0335, 0.0020, -0.0350)), V((-0.270, 0.960, -0.060))
 right = Hand('R', *placement('R', RK, RF, UP))
 bvh = obstacle()
-# three fingers round the front strap, tips coming back on the left side
-gloveR = glove.build_glove('R', scale=SCALE)
+# three fingers round the front strap, tips coming back on the left side. Knuckles sit at the front-right corner of the grip.
+FNAMES = ['index', 'middle', 'ring', 'pinky']
+# knuckles (gun space): index at the guard, the other three stacked tightly under it
+for f, k in (('index', (0.0340, 0.0110, -0.0140)), ('middle', (0.0395, 0.0000, -0.0367)),
+             ('ring', (0.0390, -0.0020, -0.0505)), ('pinky', (0.0370, -0.0040, -0.0640))):
+    FH.lengthen(right, f, k, {'middle': (0.052, 0.032, 0.024), 'ring': (0.050, 0.030, 0.023), 'pinky': (0.044, 0.026, 0.019)}.get(f))
+FH.lengthen(right, 'thumb', (0.030, -0.063, -0.013), (0.062, 0.031, 0.023))
+# per segment the way the finger pad looks: in (right side), back (front strap), in (left side)
+PADS = [(-1, 0.2, 0), (0, -1, 0), (1, -0.15, 0)]
+TPADS = [(0.3, 1, -0.3), (1, 0.4, -0.2), (1, 0, -0.15)]
+
+
+def wrap_fingers(h, tag):
+    # round the front strap, then back along the left panel, rising with the slope of the cell base so all three stay above it
+    for f, way in (('middle', [(-0.0090, 0.0245, -0.0367), (-0.0340, 0.0050, -0.0335), (-0.0348, -0.0185, -0.0270)]),
+                   ('ring', [(-0.0080, 0.0220, -0.0505), (-0.0335, 0.0030, -0.0470), (-0.0343, -0.0190, -0.0400)]),
+                   ('pinky', [(-0.0050, 0.0185, -0.0640), (-0.0315, 0.0020, -0.0605), (-0.0333, -0.0160, -0.0535)])):
+        h.finger(bvh, f, way, pads=[(-1, -0.6, 0), (0, -1, 0), (1, 0, 0)], touch=(0, 0.5, 1.2), skin=-0.0014, keep=1.5, zlock=4.0, label=tag)
+    # index along the right of the frame, then hooked through the guard: pad on the trigger, tip showing on the left
+    h.finger(bvh, 'index', [(0.0300, 0.0510, -0.0110), (0.0070, 0.0590, -0.0100), (-0.0130, 0.0500, -0.0100)],
+             pads=[(-1, 0, 0), (-0.4, -1, 0), (0.4, -1, 0)], touch=(0, 0, 1.0), skin=-0.0006, keep=1.5, label=tag)
+
+
+gloveR = glove.build_glove('R', scale=SCALE, fingers=False)
 thenar(gloveR, 'R', 0.014)
 gloveR.transform(right.M)
-right.finger(bvh, 'middle', [(0.022, 0.030, -0.040), (-0.012, 0.028, -0.044), (-0.033, 0.008, -0.045)], touch=(1, 1, 1.5))
-right.finger(bvh, 'ring', [(0.022, 0.029, -0.059), (-0.012, 0.026, -0.064), (-0.033, 0.006, -0.064)], touch=(1, 1, 1.5))
-right.finger(bvh, 'pinky', [(0.021, 0.025, -0.077), (-0.008, 0.020, -0.080), (-0.028, 0.002, -0.078)], touch=(1, 1, 1.5))
-# index along the trigger, pad on the blade
-right.finger(bvh, 'index', [(0.030, 0.024, -0.004), (0.016, 0.047, 0.000), (-0.006, 0.047, 0.000)], touch=(0, 0, 2.0), keep=0.2)
-# thumb over the back of the web, then forward along the left of the frame, bent at both joints
-right.finger(bvh, 'thumb', [(0.001, -0.068, -0.006), (-0.028, -0.049, 0.008), (-0.033, -0.022, 0.017)],
-             pads=[(0.3, 1, -0.3), (1, 0.4, -0.2), (1, 0, -0.2)], touch=(1, 1, 1))
+wrap_fingers(right, 'R')
+# thumb: broad base over the web, knuckle at the back-left corner, then forward along the left of the frame, bent at both joints
+right.finger(bvh, 'thumb', [(-0.024, -0.060, 0.0120), (-0.0340, -0.0300, 0.0055), (-0.0322, -0.0100, -0.0090)],
+             pads=TPADS, touch=(0.4, 1, 1.2), skin=-0.0009, keep=0.6)
+for _i, _face in enumerate(gloveR.f):
+    if gloveR.m[_i] == 'palm' and sum(gloveR.v[v].z for v in _face) / len(_face) > -0.020: gloveR.m[_i] = 'glove'
+NPALM = len(gloveR.v)
+fR = FH.fingers(right, FNAMES + ['thumb'])
+gloveR.merge(fR)
+FH.crossing(right, FNAMES + ['thumb'], 'R')
 
 # ------------------------------------------------------------------ LEFT HAND (aim): palm fills the open left side, fingers over the right fingers
-gloveR.merge(web_wrap(_vox['gun']))
+gloveR.merge(FH.heel(_vox['gun']))
 right.conform(bvh, gloveR, label='R glove on gun')
 # ------------------------------------------------------------------ RIGHT HAND, AIM: turned round the grip so the web sits behind the
 # backstrap and the thumb runs forward along the left side. Same mesh: the flattening against the gun becomes a morph target ('aim').
 RZ = Matrix.Translation((0, -0.020, 0)) @ Matrix.Rotation(math.radians(-27), 4, 'Z') @ Matrix.Translation((0, 0.020, 0))
 raim = Hand('R', RZ @ right.M, (RZ.to_3x3() @ right.F), (RZ.to_3x3() @ right.T), (RZ.to_3x3() @ right.D))
-raim.finger(bvh, 'middle', [(0.022, 0.030, -0.040), (-0.012, 0.028, -0.044), (-0.033, 0.008, -0.045)], touch=(1, 1, 1.5), label='Raim')
-raim.finger(bvh, 'ring', [(0.022, 0.029, -0.059), (-0.012, 0.026, -0.064), (-0.033, 0.006, -0.064)], touch=(1, 1, 1.5), label='Raim')
-raim.finger(bvh, 'pinky', [(0.021, 0.025, -0.077), (-0.008, 0.020, -0.080), (-0.028, 0.002, -0.078)], touch=(1, 1, 1.5), label='Raim')
-raim.finger(bvh, 'index', [(0.030, 0.024, -0.004), (0.016, 0.047, 0.000), (-0.006, 0.047, 0.000)], touch=(0, 0, 2.0), keep=0.2, label='Raim')
-raim.finger(bvh, 'thumb', [(-0.022, -0.062, -0.004), (-0.034, -0.034, 0.010), (-0.034, -0.005, 0.016)],
-            pads=[(0.3, 1, -0.2), (1, 0.2, -0.1), (1, 0, -0.1)], touch=(0.3, 1, 1), label='Raim')
+for f in FINGERS:
+    raim.J[f] = [RZ @ p for p in right.J[f]]; raim.R[f] = list(right.R[f])
+wrap_fingers(raim, 'Raim')
+raim.finger(bvh, 'thumb', [(-0.030, -0.048, 0.0100), (-0.0340, -0.0180, 0.0055), (-0.0322, 0.0020, -0.0080)],
+            pads=[(0.3, 1, -0.2), (1, 0.2, -0.1), (1, 0, -0.1)], touch=(0.3, 1, 1.2), skin=-0.0009, keep=0.6, label='Raim')
+FH.crossing(raim, FNAMES + ['thumb'], 'Raim')
 tmp = Mesh(); tmp.v = [RZ @ p for p in gloveR.v]; tmp.w = gloveR.w; tmp.f = gloveR.f; tmp.m = gloveR.m
-web = web_wrap(_vox['gun'], left=-0.017)
+fA = FH.fingers(raim, FNAMES + ['thumb'])
+tmp.v[NPALM:NPALM + len(fA.v)] = fA.v
+web = FH.heel(_vox['gun'], left=-0.017)
 tmp.v[len(tmp.v) - len(web.v):] = web.v
 raim.conform(bvh, tmp, label='R aim glove on gun')
 AIM_REST = [RZ.inverted() @ p for p in tmp.v]
@@ -303,15 +309,18 @@ AIM_REST = [RZ.inverted() @ p for p in tmp.v]
 bvhL = obstacle([raim.posed_mesh(tmp)])
 LK, LF, LT = V((-0.0480, 0.0220, -0.0660)), V((0.170, 0.977, -0.130)), V((0.00, 0.36, 0.93))
 left = Hand('L', *placement('L', LK, LF, LT))
-left.finger(bvhL, 'index', [(-0.028, 0.054, -0.040), (0.004, 0.060, -0.040), (0.028, 0.049, -0.039)], label='Lsup')
-left.finger(bvhL, 'middle', [(-0.028, 0.053, -0.060), (0.005, 0.059, -0.060), (0.029, 0.047, -0.059)], label='Lsup')
-left.finger(bvhL, 'ring', [(-0.030, 0.048, -0.080), (0.000, 0.053, -0.080), (0.022, 0.042, -0.078)], label='Lsup')
-left.finger(bvhL, 'pinky', [(-0.033, 0.040, -0.096), (-0.008, 0.045, -0.096), (0.014, 0.036, -0.094)], label='Lsup', touch=(0.3, 0.6, 1))
-left.finger(bvhL, 'thumb', [(-0.044, -0.008, -0.020), (-0.034, 0.022, -0.009), (-0.029, 0.052, -0.006)],
+for f in FINGERS: FH.lengthen(left, f)
+LPADS = [(1, -0.4, 0), (0, -1, 0), (-1, -0.4, 0)]
+for f, z, y, ti in (('index', -0.0410, 0.046, 0.030), ('middle', -0.0580, 0.043, 0.030), ('ring', -0.0725, 0.037, 0.027), ('pinky', -0.0860, 0.028, 0.019)):
+    left.finger(bvhL, f, [(-0.029, y - 0.004, z), (0.002, y + 0.003, z), (ti, y - 0.010, z)], pads=LPADS, label='Lsup',
+                touch=(0.5, 1.5, 2), skin=-0.0004, keep=0.04, zlock=2.0)
+left.finger(bvhL, 'thumb', [(-0.044, -0.008, -0.012), (-0.035, 0.022, 0.003), (-0.0286, 0.050, 0.006)],
             pads=[(1, 0, 0), (1, 0, 0), (1, 0, 0)], label='Lsup', touch=(0, 2, 2), keep=0.05)
-gloveL = glove.build_glove('L', scale=SCALE)
+gloveL = glove.build_glove('L', scale=SCALE, fingers=False)
 thenar(gloveL, 'L', 0.008)
 gloveL.transform(left.M)
+gloveL.merge(FH.fingers(left, FINGERS, correct=0.55))
+FH.crossing(left, FINGERS, 'Lsup')
 left.conform(bvhL, gloveL, maxd=0.010, label='L glove on R+gun')
 
 # the other left poses are whole-hand placements of the same mesh
@@ -338,6 +347,7 @@ relaxM = place_L(awayK, (0.35, 0.86, -0.36), (0.10, 0.42, 0.90))[0]
 
 def variant(K, F, T):
     h = Hand('L', *place_L(K, F, T))
+    for f in FINGERS: FH.lengthen(h, f)
     return h
 
 
@@ -371,8 +381,9 @@ bot.transform(left.M @ FL)
 # ...fingers closed round it, against the bottle itself
 bot_bvh = [BVHTree.FromPolygons(*watertight(bot.v, bot.f))]   # the bottle alone: the gun is not there while drinking
 hold = Hand('L', left.M, left.F, left.T, left.D)
+for f in FINGERS: FH.lengthen(hold, f)
 for f, sp in (('index', 0.0), ('middle', 0.0), ('ring', 0.02), ('pinky', 0.05)):
-    hold.grasp(bot_bvh, f, sp)
+    hold.grasp(bot_bvh, f, sp, squash=1.02)
     print('CHECK grasp bottle', f, [round(x, 2) for x in hold.pose[f]])
 at = lambda u, v, w: left.M @ (FL @ V((u, v, w)))
 hold.finger(bot_bvh, 'thumb', [at(0.052, 0.050, -0.034), at(0.070, 0.050, -0.064), at(0.096, 0.046, -0.068)],
@@ -441,7 +452,8 @@ for q, w in zip(_P, tmp.w):
 print('CHECK R aim max penetration mm %.1f' % (_deep * 1000), 'fingertip gap mm', {f: round(max(0, v) * 1000, 1) for f, v in _tips.items()})
 _bb = [BVHTree.FromPolygons(*watertight(bot.v, bot.f))]
 _keep = left.pose; left.pose = wrap
-print('CHECK bottle max penetration mm %.1f' % (max(0.0, -min(sd(_bb, q) for q in left.posed(gloveL)[0])) * 1000))
+_d = min((sd(_bb, q), max(w, key=w.get)) for q, w in zip(left.posed(gloveL)[0], gloveL.w))
+print('CHECK bottle max penetration mm %.1f' % (max(0.0, -_d[0]) * 1000), _d[1])
 left.pose = _keep
 
 # ------------------------------------------------------------------ armature
@@ -555,10 +567,16 @@ action('bottle', [left], {'L': wrap}, {})
 arm.animation_data.action = None
 
 bpy.ops.wm.save_as_mainfile(filepath=OUT + '/arms.blend')
+keep = (arm, anchor, *objs.values())
+occluders = [o for o in gun_objs if o.name in bpy.data.objects]
 for o in list(bpy.data.objects):
-    if o not in (arm, anchor, *objs.values()): bpy.data.objects.remove(o, do_unlink=True)
+    if o not in keep and not (MODE == 'full' and o in occluders): bpy.data.objects.remove(o, do_unlink=True)
 if MODE == 'full':
-    BK.bake([objs['arms'], objs['tonic']], 2048, OUT, 'arms_')
+    # the GLB's bottle is never shown (arms.js makes its own flask) and its UVs landed on top of the glove's: leave it out
+    bpy.data.objects.remove(objs.pop('tonic'), do_unlink=True)
+    BK.bake([objs['arms']], int(os.environ.get('ARMS_RES', 2048)), OUT, 'arms_',
+            contact={'occluders': occluders, 'arm': arm, 'actions': ('relaxed', 'grip'), 'distance': 0.011})
+    for o in occluders: bpy.data.objects.remove(o, do_unlink=True)
     bpy.ops.wm.save_as_mainfile(filepath=OUT + '/arms_baked.blend')
 bpy.ops.export_scene.gltf(filepath=OUT + '/arms_raw.glb', export_format='GLB', export_animations=True, export_animation_mode='ACTIONS',
                           export_skins=True, export_yup=True, export_apply=False, export_optimize_animation_size=False,

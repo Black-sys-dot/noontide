@@ -62,7 +62,7 @@ def palm_surface(u, ang, lift=0.0, p=2.6):
     return V((u, v0 + (a + lift) * c * k, w0 + (b + lift) * s * k))
 
 
-def build_glove(side, detail=1.0, scale=None):
+def build_glove(side, detail=1.0, scale=None, fingers=True):
     """returns a Mesh in WORLD (T-pose) space weighted to forearm_S / hand_S / <finger>_0N_S"""
     g = Mesh()
     H = 'hand_' + side
@@ -113,7 +113,7 @@ def build_glove(side, detail=1.0, scale=None):
         g.tube(path, 0.0017, lambda p: wrist_w(p.x), 'glow', sides=4)
 
     # ---- fingers
-    for name in ('index', 'middle', 'ring', 'pinky', 'thumb'):
+    for name in ('index', 'middle', 'ring', 'pinky', 'thumb') if fingers else ():   # first person builds its own (fphand.py)
         J = [V(p) for p in JOINTS[name]]
         R = RADIUS[name]
         bones = [f'{name}_0{i}_{side}' for i in (1, 2, 3)]

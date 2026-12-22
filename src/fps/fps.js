@@ -117,6 +117,7 @@ export function initFps(o) {
     if (k === 'fov' || !k) window.__fpsFov = settings.fov;
     if (k === 'vol' || !k) { S.vol = settings.vol; snd.setVolume(S.vol); quest?.au.volume(S.vol); }
     if (k === 'quality') o.setQuality?.(settings.quality);
+    if (k === 'fps' || !k) window.__fpsCap = settings.fps;
   }
   const onSettings = (k, v) => { settings[k] = v; applySetting(k); if (!Q.has('fpsdbg')) writeSettings(settings); };
   const hud = createHud({ cfg: CFG, form: createSettingsForm(settings, onSettings),
