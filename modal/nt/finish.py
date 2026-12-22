@@ -7,7 +7,7 @@ import struct
 import subprocess
 import time
 
-from .common import (VOLS, Timer, app, blender_image, cpu_cost, jread, jwrite, out_vol)
+from .common import (VOLS, Timer, app, blender_image, cpu_cost, jread, jwrite, out_vol, ref_sha)
 
 CORES, MEM = 8, 16
 HERO_CATS = ("character", "monster", "landmark")
@@ -113,7 +113,11 @@ def finish_asset(job: dict, force: bool = False):
     aid = job["id"]
     mesh_dir = f"/out/{aid}/mesh"
     fin = f"/out/{aid}/final"
-    if not force and os.path.exists(f"{fin}/meta.json"):
+    out_vol.reload()
+    sha = ref_sha(f"/out/{aid}/concept")
+    if (jread(f"{mesh_dir}/done.json") or {}).get("ref_sha") != sha:
+        raise RuntimeError(f"{aid}: mesh is older than the current reference/concept; run the mesh stage first")
+    if not force and os.path.exists(f"{fin}/meta.json") and jread(f"{fin}/meta.json")["source"].get("ref_sha") == sha:
         return {"id": aid, "skipped": True, "cost_usd": 0.0}
     work = f"/tmp/work_{aid}"
     shutil.rmtree(work, ignore_errors=True)
@@ -199,7 +203,7 @@ def finish_asset(job: dict, force: bool = False):
         "rigged": cstats.get("rigged", False),
         "rig_notes": cstats.get("notes", []),
         "source": {"concept_model": cmeta.get("model"), "concept_seed": cmeta.get("seed"),
-                   "concept_variant": pk, "image_to_3d": "Hunyuan3D-2.1 (shape DiT + PaintPBR)",
+                   "concept_variant": pk, "ref_sha": sha, "image_to_3d": "Hunyuan3D-2.1 (shape DiT + PaintPBR)",
                    "cleanup": "Blender 4.5.17", "optimize": "gltf-transform 4.5.1 (meshopt + KTX2 UASTC albedo/normal, ETC1S ORM); normal+AO baked from Hunyuan shape mesh (Blender Cycles)"},
         "seed": mdone.get("seed"),
         "compression": "EXT_meshopt_compression + KHR_texture_basisu (needs MeshoptDecoder + KTX2Loader)",

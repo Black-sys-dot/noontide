@@ -142,6 +142,21 @@ def jread(path, default=None):
         return default
 
 
+REF_K = 90  # concept variant index reserved for a user reference image (never collides with generated v0..vN)
+
+
+def active_ref(concept_dir):
+    """source.json of the reference image if it is the picked concept, else None (generated concept)."""
+    if (jread(f"{concept_dir}/pick.json") or {}).get("k") != REF_K:
+        return None
+    src = jread(f"{concept_dir}/source.json")
+    return src if src and src.get("type") == "reference" else None
+
+
+def ref_sha(concept_dir):
+    return (active_ref(concept_dir) or {}).get("sha")
+
+
 class Timer:
     def __init__(self):
         self.t0 = time.time()

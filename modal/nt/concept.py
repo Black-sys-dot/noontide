@@ -2,7 +2,7 @@
 import os
 import time
 
-from .common import (GPU_PRICE, VOLS, Timer, app, concept_image, cpu_cost, gpu_cost, jread, jwrite,
+from .common import (GPU_PRICE, REF_K, VOLS, Timer, active_ref, app, concept_image, cpu_cost, gpu_cost, jread, jwrite,
                      matte_image, out_vol, weights_vol)
 
 GPU = "L40S"
@@ -31,11 +31,13 @@ def concept_batch(jobs: list, model: str = "turbo", force: bool = False):
       try:
         d = f"/out/{j['id']}/concept"
         n = int(j.get("n", 4))
-        if not force and all(os.path.exists(f"{d}/v{k}.png") for k in range(n)):
+        if not force and (active_ref(d) or all(os.path.exists(f"{d}/v{k}.png") for k in range(n))):
             results[j["id"]] = {"skipped": True, "seconds": 0}
             continue
         ta = time.time()
         os.makedirs(d, exist_ok=True)
+        if active_ref(d):   # forced re-roll: the generated concept replaces the reference
+            os.remove(f"{d}/pick.json")
         seed = int(j.get("seed", 1234))
         prompt = j["prompt"] + (j.get("suffix") if j.get("suffix") is not None else I23D_SUFFIX)
         for k in range(n):
@@ -69,35 +71,58 @@ def matte_batch(ids: list, force: bool = False):
     from rembg import new_session, remove
 
     t0 = time.time()
-    sess = new_session("birefnet-general")
+    out_vol.reload()
+    sess = None
+
+    def session():
+        nonlocal sess
+        sess = sess or new_session("birefnet-general")
+        return sess
+
+    def cutout(src, dst):
+        """rembg + recentre on a 1024 canvas; returns the variant's score dict."""
+        im = Image.open(src).convert("RGB")
+        rgba = remove(im, session=session(), post_process_mask=True)
+        a = np.array(rgba)[..., 3]
+        ys, xs = np.where(a > 127)
+        if len(ys) == 0:
+            return {"score": -1}
+        y0, y1, x0, x1 = ys.min(), ys.max(), xs.min(), xs.max()
+        crop = rgba.crop((x0, y0, x1 + 1, y1 + 1))
+        s = 880 / max(crop.size)
+        crop = crop.resize((max(1, int(crop.width * s)), max(1, int(crop.height * s))), Image.LANCZOS)
+        canvas = Image.new("RGBA", (1024, 1024), (0, 0, 0, 0))
+        canvas.paste(crop, ((1024 - crop.width) // 2, (1024 - crop.height) // 2), crop)
+        canvas.save(dst)
+        touches = bool(y0 <= 2 or x0 <= 2 or y1 >= im.height - 3 or x1 >= im.width - 3)
+        fill = float((a > 127).mean())
+        return {"bbox": [int(x0), int(y0), int(x1), int(y1)], "touches_border": touches,
+                "fill": fill, "score": (0 if touches else 1.0) + min(fill, 0.35)}
+
     out = {}
     for aid in ids:
         d = f"/out/{aid}/concept"
+        ref = active_ref(d)
+        if ref:   # only the reference; transparent ones keep their own alpha
+            entry = {"variants": 1, "scores": {}, "reference": True}
+            done = jread(f"{d}/matte_ref.json", {}).get("sha") == ref["sha"]
+            if not ref["transparent"] and (force or not done):
+                sc = cutout(f"{d}/v{REF_K}.png", f"{d}/rgba_v{REF_K}.png")
+                entry["scores"] = {REF_K: sc}
+                if sc["score"] < 0:
+                    entry["error"] = "no subject found in the reference image"
+                else:
+                    jwrite(f"{d}/matte_ref.json", {"sha": ref["sha"]})
+            out[aid] = entry
+            out_vol.commit()
+            continue
         pick = jread(f"{d}/pick.json", {})
         scores = {}
         k = 0
         while os.path.exists(f"{d}/v{k}.png"):
             rp = f"{d}/rgba_v{k}.png"
             if force or not os.path.exists(rp):
-                im = Image.open(f"{d}/v{k}.png").convert("RGB")
-                rgba = remove(im, session=sess, post_process_mask=True)
-                a = np.array(rgba)[..., 3]
-                ys, xs = np.where(a > 127)
-                if len(ys) == 0:
-                    scores[k] = {"score": -1}
-                    k += 1
-                    continue
-                y0, y1, x0, x1 = ys.min(), ys.max(), xs.min(), xs.max()
-                crop = rgba.crop((x0, y0, x1 + 1, y1 + 1))
-                s = 880 / max(crop.size)
-                crop = crop.resize((max(1, int(crop.width * s)), max(1, int(crop.height * s))), Image.LANCZOS)
-                canvas = Image.new("RGBA", (1024, 1024), (0, 0, 0, 0))
-                canvas.paste(crop, ((1024 - crop.width) // 2, (1024 - crop.height) // 2), crop)
-                canvas.save(rp)
-                touches = bool(y0 <= 2 or x0 <= 2 or y1 >= im.height - 3 or x1 >= im.width - 3)
-                fill = float((a > 127).mean())
-                scores[k] = {"bbox": [int(x0), int(y0), int(x1), int(y1)], "touches_border": touches,
-                             "fill": fill, "score": (0 if touches else 1.0) + min(fill, 0.35)}
+                scores[k] = cutout(f"{d}/v{k}.png", rp)
             k += 1
         if scores and "k" not in pick:
             best = max(scores, key=lambda q: scores[q]["score"])

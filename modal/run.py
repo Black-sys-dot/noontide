@@ -7,6 +7,7 @@ finishes. Batches run as a detached cloud job (deployed app + .spawn()), so clos
   deploy                        modal deploy (builds/caches images, registers functions)
   start --ids a,b | --priority N | --all   [--stages concept,matte] [--cap 5] [--pick id=k]
                                 spawns a detached cloud batch and returns immediately
+  ref --id X --image f.png      use your own reference image as the concept (see modal/REFERENCES.md)
   status [--run RUN_ID]         progress (reads the Volume; costs nothing)
   sync [--ids a,b]              pull finished assets from the Volume into public/assets/ (re-runnable)
   fetch-concepts --ids a,b      pull concept variants/rgba + auto-pick scores into modal/_work/<id>/
@@ -19,6 +20,7 @@ import argparse
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -30,6 +32,10 @@ MODAL = os.path.join(ROOT, ".venv", "bin", "modal")
 APP = "noontide-assets"
 VOLNAME = "noontide-assets-out"
 HARD_CEILING = 20.0   # absolute project ceiling (account has ~$22)
+REF_ASSETS = os.path.join(HERE, "ref_assets.json")   # entries for reference-only ids not in assets/manifest.json
+# default triangle budget / LOD0 texture per category for those entries
+REF_DEFAULTS = {"prop": 12000, "weapon": 20000, "rock": 8000, "plant": 8000, "bone": 10000, "cloth": 10000,
+                "structure": 20000, "character": 60000, "monster": 60000, "landmark": 60000}
 
 import modal  # noqa: E402
 
@@ -100,7 +106,8 @@ def load_assets(args):
         a.setdefault("negative_prompt", default_neg)
         assets.append(norm(a))
     if args.ids:
-        by = {a["id"]: a for a in assets}
+        by = {e["id"]: norm(e) for e in ref_entries()}   # only selectable by --ids, never by --all/--priority
+        by.update({a["id"]: a for a in assets})           # the main manifest wins
         miss = [i for i in args.ids.split(",") if i not in by]
         if miss:
             sys.exit(f"ids not in manifest: {miss}")
@@ -110,6 +117,81 @@ def load_assets(args):
     if args.all:
         return assets
     sys.exit("select assets with --ids, --priority or --all")
+
+
+def ref_entries():
+    return json.load(open(REF_ASSETS))["assets"] if os.path.exists(REF_ASSETS) else []
+
+
+def image_bytes(path):
+    """Local validation only (format by content, size); decoding happens on Modal."""
+    if not os.path.isfile(path):
+        sys.exit(f"no such image: {path}")
+    if os.path.getsize(path) > 40 * 1024 * 1024:
+        sys.exit(f"image over 40 MB: {path}")
+    data = open(path, "rb").read()
+    if not (data.startswith(b"\x89PNG\r\n\x1a\n") or data.startswith(b"\xff\xd8\xff")
+            or (data[:4] == b"RIFF" and data[8:12] == b"WEBP")):
+        sys.exit(f"not a PNG/JPG/WEBP image: {path}")
+    return data
+
+
+def cmd_ref(a):
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_]*", a.id) or a.id.startswith(("tex_", "decal_", "sky_")):
+        sys.exit("--id must be lower_case_with_underscores and not a tex_/decal_/sky_ id")
+    views = a.views.split(",") if a.views else ["front"] + [f"extra{i}" for i in range(1, len(a.image))]
+    if len(views) != len(a.image) or len(set(views)) != len(views) or set(views) - {"front", "left", "back", "right"} - {f"extra{i}" for i in range(9)}:
+        sys.exit("--views needs one of front,left,back,right per --image, no repeats")
+    if "front" not in views:
+        sys.exit("a front view is required (the shape model uses only that one)")
+    crop = None
+    if a.crop:
+        try:
+            crop = [int(v) for v in a.crop.split(",")]
+            assert len(crop) == 4
+        except (ValueError, AssertionError):
+            sys.exit("--crop must be x,y,w,h in pixels")
+    images = sorted(((v, os.path.basename(p), image_bytes(p)) for v, p in zip(views, a.image)), key=lambda t: t[0] != "front")
+
+    main_assets = {x["id"]: x for x in json.load(open(os.path.join(ROOT, "assets", "manifest.json")))["assets"]}
+    entry = None
+    if a.id in main_assets:
+        if main_assets[a.id].get("category") in ("billboard", "texture", "ground", "material", "tileable", "sky", "decal"):
+            sys.exit(f"{a.id} is not a 3D asset; reference images are only supported for 3D assets")
+        if a.category or a.height or a.tris:
+            print(f"note: {a.id} is in assets/manifest.json; --category/--height/--tris are ignored")
+    else:
+        old = next((e for e in ref_entries() if e["id"] == a.id), None)
+        height = a.height or (old or {}).get("real_world_height_m")
+        if not height or height <= 0:
+            sys.exit(f"{a.id} is not in the manifest: give --height <metres> (and optionally --category, --tris)")
+        cat = a.category or (old or {}).get("category") or "prop"
+        if a.tris:
+            tris = [int(v) for v in a.tris.split(",")]
+            if len(tris) == 1:
+                tris = [tris[0], int(tris[0] * 0.375), int(tris[0] * 0.125)]
+        elif old and not a.category:
+            tris = old["tri_budget"]
+        else:
+            t = REF_DEFAULTS[cat]
+            tris = [t, int(t * 0.375), int(t * 0.125)]
+        entry = {"id": a.id, "category": cat, "real_world_height_m": height, "tri_budget": tris,
+                 "texture_res": 1024, "needs_rig": False}
+
+    info = modal.Function.from_name(APP, "ref_ingest").remote(a.id, images, crop)
+    if entry:
+        rest = [e for e in ref_entries() if e["id"] != a.id]
+        with open(REF_ASSETS, "w") as f:
+            json.dump({"assets": rest + [entry]}, f, indent=2)
+        print(f"entry written to modal/ref_assets.json: {entry['category']}, {entry['real_world_height_m']} m, tris {entry['tri_budget']}")
+    w, h = info["source_size"]
+    print(f"reference stored for {a.id}: {w}x{h}, {'transparent (own alpha kept, no matting)' if info['transparent'] else 'opaque (matte stage will cut it out)'}, sha {info['sha']}")
+    if len(images) > 1:
+        print("note: the shape model (Hunyuan3D-2.1) is single-view; only the front image is used, the others are just stored")
+    if min(w, h) < 512:
+        print("warning: reference is small; 1024 px or more gives noticeably better detail")
+    print(f"next:  .venv/bin/python modal/run.py start --ids {a.id} --stages matte,mesh,finish --cap <cumulative $>")
+    return 0
 
 
 # ---- spend -------------------------------------------------------------------------------------------
@@ -307,6 +389,14 @@ def main():
     p.add_argument("--chunk", type=int, default=5)
     p.add_argument("--no-texture", action="store_true")
     p.add_argument("--dry-run", action="store_true")
+    p = sp.add_parser("ref"); p.set_defaults(f=cmd_ref)
+    p.add_argument("--id", required=True)
+    p.add_argument("--image", action="extend", nargs="+", required=True)
+    p.add_argument("--views", help="one label per --image: front,left,back,right")
+    p.add_argument("--crop", help="x,y,w,h of the front image (cut one view out of a sheet)")
+    p.add_argument("--category", choices=sorted(REF_DEFAULTS), help="new ids only (default prop)")
+    p.add_argument("--height", type=float, help="new ids only: real-world height in metres (required)")
+    p.add_argument("--tris", help="new ids only: LOD0 triangles, or lod0,lod1,lod2")
     p = sp.add_parser("status"); p.add_argument("--run"); p.set_defaults(f=cmd_status)
     p = sp.add_parser("sync"); p.add_argument("--ids"); p.add_argument("--out", default=os.path.join(ROOT, "public", "assets")); p.set_defaults(f=cmd_sync)
     p = sp.add_parser("fetch-concepts"); p.add_argument("--ids", required=True); p.set_defaults(f=cmd_fetch_concepts)
