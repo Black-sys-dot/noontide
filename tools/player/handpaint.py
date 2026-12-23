@@ -65,7 +65,7 @@ def paint_side(mesh, P):
         s, b, d, r = S[m], B[m], D[m], R[k]
         c = r * 0.74                                  # the two welts on the back, joined in a U over the tip
         tip = L[k] - 0.0035
-        start = 0.022 if f == 'thumb' else 0.004
+        start = 0.058 if f == 'thumb' else 0.004     # thumb: piping on the outer half only, no stray end by the web
         u = np.where(s <= tip, np.abs(np.abs(b) - c), np.abs(np.hypot(b, s - tip) - c))
         on = cover(u, PIPE) * (d > r * 0.15) * np.clip((s - start) / 0.002, 0, 1)
         lime[m] = np.maximum(lime[m], on)
