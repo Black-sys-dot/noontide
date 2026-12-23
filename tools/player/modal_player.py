@@ -85,7 +85,7 @@ VARS = ["character turnaround sheet, front view, side view and back view, full b
 
 
 @app.local_entrypoint()
-def concepts(outdir: str = "/tmp/claude-1003/s/767786048805/scratchpad/char/concept", seed: int = 7100):
+def concepts(outdir: str = "out/concept", seed: int = 7100):
     t0 = time.time()
     os.makedirs(outdir, exist_ok=True)
     for k, b in enumerate(gen.remote([BASE + v + TAIL for v in VARS], seed)):
@@ -134,7 +134,7 @@ def job(tag: str, scripts: list):
 def build(tag: str = "r1", what: str = "all", mode: str = "full", views: str = "all", samples: int = 32):
     scripts = []
     if what in ("arms", "all"):
-        scripts += [("build_arms.py", mode), ("render_player.py", "arms", views, str(samples))]
+        scripts += [("build_arms.py", mode)] + ([("render_player.py", "arms", views, str(samples))] if views != "none" else [])
     if what in ("body", "all"):
         scripts += [("build_body.py", mode), ("render_player.py", "body", views, str(samples))]
     t0 = time.time()

@@ -5,7 +5,34 @@ import numpy as np
 EMAX = 2.0
 
 
-def unwrap(objs, angle=62, margin=0.002):
+def enlarge(o, nverts, k):
+    """scale the UV islands made of the first nverts vertices (the gloves, seen closest) by k about their centres, before packing"""
+    me = o.data; uv = me.uv_layers.active.data
+    par = list(range(len(me.polygons)))
+    def find(i):
+        while par[i] != i: par[i] = par[par[i]]; i = par[i]
+        return i
+    edge = {}
+    for f in me.polygons:
+        ls = list(f.loop_indices)
+        for a, b in zip(ls, ls[1:] + ls[:1]):
+            ends = sorted((me.loops[x].vertex_index, round(uv[x].uv.x, 5), round(uv[x].uv.y, 5)) for x in (a, b))
+            key = tuple(ends)
+            if key in edge: par[find(f.index)] = find(edge[key])
+            else: edge[key] = f.index
+    isl = {}
+    for f in me.polygons: isl.setdefault(find(f.index), []).append(f)
+    big = 0
+    for faces in isl.values():
+        if me.loops[faces[0].loop_start].vertex_index >= nverts: continue
+        ls = [l for f in faces for l in f.loop_indices]
+        cx = sum(uv[l].uv.x for l in ls) / len(ls); cy = sum(uv[l].uv.y for l in ls) / len(ls)
+        for l in ls: uv[l].uv = (cx + (uv[l].uv.x - cx) * k, cy + (uv[l].uv.y - cy) * k)
+        big += 1
+    print('CHECK uv islands', len(isl), 'enlarged', big)
+
+
+def unwrap(objs, angle=72, margin=0.005, big=None):
     bpy.ops.object.select_all(action='DESELECT')
     for o in objs:
         o.select_set(True)
@@ -15,12 +42,33 @@ def unwrap(objs, angle=62, margin=0.002):
     bpy.ops.mesh.select_all(action='SELECT')
     bpy.ops.uv.smart_project(angle_limit=math.radians(angle), island_margin=0.0, area_weight=0.6, correct_aspect=True)
     bpy.ops.uv.average_islands_scale()
+    if big:
+        bpy.ops.object.mode_set(mode='OBJECT')
+        for o in objs: enlarge(o, *big)
+        bpy.ops.object.mode_set(mode='EDIT')
+        bpy.context.scene.tool_settings.use_uv_select_sync = True      # pack everything: a stale UV selection leaves islands behind
+        bpy.ops.mesh.select_all(action='SELECT')
     bpy.ops.uv.pack_islands(margin=margin, margin_method='FRACTION', rotate=True)
     bpy.ops.object.mode_set(mode='OBJECT')
 
 
-def bake(objs, res, outdir, prefix, big=None, contact=None):
-    """big: {material_key: scale} — UV islands of those materials get more texels
+def dilate(done, maps):
+    """fill every uncovered texel from its nearest island (ring by ring), so no paint reaches another island's padding or mips"""
+    done = done.copy()
+    for _ in range(96):
+        if done.all(): break
+        new = np.zeros_like(done)
+        for ax, d in ((0, 1), (0, -1), (1, 1), (1, -1)):
+            src = np.roll(done, d, ax); take = src & ~done & ~new
+            for m in maps: m[take] = np.roll(m, d, ax)[take]
+            new |= take
+        done |= new
+    print('CHECK dilated, uncovered left', int((~done).sum()))
+
+
+def bake(objs, res, outdir, prefix, big=None, contact=None, paint=None):
+    """big: (nverts, scale) — UV islands of the first nverts vertices get more texels
+    paint: fn(pos, albedo, orm, emit) edits the maps in place; pos = the baked point attribute 'restp' per texel
     contact: {occluders, arm, actions, distance} — a second, short-range AO with the armature posed against those objects
     (the soft shadow where fingers press on the grip). Without it, occluders never appear in the bake."""
     sc = bpy.context.scene
@@ -36,7 +84,7 @@ def bake(objs, res, outdir, prefix, big=None, contact=None):
         except Exception as e:
             print('dev', e)
     sc.render.bake.margin = 6; sc.render.bake.margin_type = 'EXTEND'
-    unwrap(objs)
+    unwrap(objs, big=big)
     mats = []
     for o in objs:
         for m in o.data.materials:
@@ -115,10 +163,25 @@ def bake(objs, res, outdir, prefix, big=None, contact=None):
     a[..., :3] *= shade ** 0.45          # soft AO, applied to the sRGB-encoded albedo
     if near is not None:
         a[..., :3] *= 0.45 + 0.55 * np.clip(pixels(near)[..., :1], 0, 1) ** 1.2
-    alb.pixels.foreach_set(a.ravel())
     orm = img('orm', 'Non-Color')
     p = np.ones((res, res, 4), dtype=np.float32)
     p[..., 0] = o_[..., 0]; p[..., 1] = r[..., 0]; p[..., 2] = mt[..., 0]
+    if paint:
+        pos = bpy.data.images.new(prefix + 'pos', res, res, alpha=False, float_buffer=True); pos.colorspace_settings.name = 'Non-Color'
+        for m in mats:
+            nt = m.node_tree; b = nt.nodes['Principled BSDF']
+            for k in ('Emission Color', 'Emission Strength'):
+                for l in list(b.inputs[k].links): nt.links.remove(l)
+            n = nt.nodes.new('ShaderNodeAttribute'); n.attribute_name = 'restp'
+            nt.links.new(n.outputs['Vector'], b.inputs['Emission Color']); b.inputs['Emission Strength'].default_value = 1.0
+        keep = sc.render.bake.margin; sc.render.bake.margin = 0      # no margin: exactly the texels the islands cover
+        run(pos, 'EMIT'); sc.render.bake.margin = keep
+        e = pixels(emi)
+        xyz = pixels(pos)[..., :3]
+        paint(xyz, a, p, e)
+        dilate(np.abs(xyz).sum(2) > 1e-6, (a, p, e))
+        emi.pixels.foreach_set(e.ravel())
+    alb.pixels.foreach_set(a.ravel())
     orm.pixels.foreach_set(p.ravel())
     for name, im in (('albedo', alb), ('orm', orm), ('normal', nrm), ('emit', emi)):
         im.filepath_raw = os.path.join(outdir, f'{prefix}{name}.png'); im.file_format = 'PNG'; im.save()
