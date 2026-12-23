@@ -161,6 +161,7 @@ def sleeve(h, length, tail):
 parts, restp = [], []
 for s in 'RL':
     g, hp = build_hand(hands[s]); parts.append(g); restp += hp
+GLOVE_VERTS = len(restp)
 for s, length, tail in (('R', 0.27, (0.06, -0.22, -0.20)), ('L', 0.42, (-0.16, -0.26, -0.28))):
     g = sleeve(hands[s], length, tail); parts.append(g); restp += [V((10.0, 10.0, 10.0))] * len(g.v)
 
@@ -173,6 +174,37 @@ for h in hands.values():
     wt = {'forearm_' + h.side: 0.5, 'hand_' + h.side: 0.5}
     g.loft(rings, lambda i, j, p, wt=wt: wt, lambda i, j: 'dark', True, 'dark', 'dark')
     parts.append(g); restp += [V((10.0, 10.0, 10.0))] * len(g.v)
+
+def web_fix(ob, h, DR):
+    """the thumb web of the gun hand: the thumb's roll pinched it into a fold in the grip. Offsets DR (rest hand space) open it
+    again; applied after the bake, so the atlas is that of the undistorted rest mesh. The vertex normals there are set so that
+    linear skinning (which turns normals with the blended matrix) lands on the posed surface's own normals."""
+    m = h.m; e = POSES['grip']
+    X, _ = RH.bone_matrices(m, {f: np.radians(a) for f, a in e['angles'].items()})
+    B = np.einsum('nb,bij->nij', m.W, X); A = np.einsum('ij,njk->nik', np.array(e['R']), B[:, :, :3])
+    n = len(m.V)
+    P = np.einsum('nij,nj->ni', A, m.V + CONF['R'] + DR) + B[:, :, 3] @ np.array(e['R']).T + np.array(e['O'])
+    want = np.einsum('nij,nj->ni', np.linalg.inv(A), RH.vnormals(P, m.F))
+    want /= np.linalg.norm(want, axis=1, keepdims=True)
+    want = want @ h.R0.T
+    D = (DR @ h.R0.T)
+    me = ob.data
+    for kb in me.shape_keys.key_blocks:
+        for i in range(n): kb.data[i].co += V(D[i].tolist())
+    for i in range(n): me.vertices[i].co += V(D[i].tolist())
+    me.update()
+    w = (np.linalg.norm(DR, axis=1) > 1e-5).astype(float)
+    ring = w.copy()
+    for tri in m.F:
+        if w[tri].any(): ring[tri] = 1
+    w = np.where(w > 0, 1.0, ring * 0.5)
+    normals = [c.vector.copy() for c in me.corner_normals]
+    for li, loop in enumerate(me.loops):
+        i = loop.vertex_index
+        if i < n and w[i] > 0: normals[li] = normals[li].lerp(V(want[i].tolist()), float(w[i])).normalized()
+    me.normals_split_custom_set(normals)
+    print('CHECK web fix: verts', int((w == 1).sum()), 'largest %.1f mm' % (np.linalg.norm(D, axis=1).max() * 1000))
+
 
 # ------------------------------------------------------------------ armature
 arm = bpy.data.objects.new('arms_rig', bpy.data.armatures.new('arms_rig'))
@@ -310,9 +342,11 @@ for o in list(bpy.data.objects):
 if MODE == 'full':
     BK.bake([ob], int(os.environ.get('ARMS_RES', 2048)), OUT, 'arms_',
             contact={'occluders': occluders, 'arm': arm, 'actions': ('relaxed', 'grip'), 'distance': 0.011},
+            big=(GLOVE_VERTS, 2.4),
             paint=lambda pos, a, o, e: handpaint.paint({s: hands[s].m for s in 'RL'}, pos, a, o, e))
     for o in occluders: bpy.data.objects.remove(o, do_unlink=True)
     ob.data.attributes.remove(ob.data.attributes['restp'])
+    if 'DR' in CONF.files: web_fix(ob, hands['R'], CONF['DR'])
     bpy.ops.wm.save_as_mainfile(filepath=OUT + '/arms_baked.blend')
 bpy.ops.export_scene.gltf(filepath=OUT + '/arms_raw.glb', export_format='GLB', export_animations=True, export_animation_mode='ACTIONS',
                           export_skins=True, export_yup=True, export_apply=False, export_optimize_animation_size=False,
