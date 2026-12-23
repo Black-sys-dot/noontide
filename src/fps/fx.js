@@ -176,3 +176,41 @@ export function createFx({ scene, heightAt }) {
     setFlashLightPos(p) { flashLight.position.copy(p); },
   };
 }
+
+/**
+ * Reload effects drawn in the viewmodel pass (so they are not hidden behind the gun). Each burst is a pure function of the
+ * seconds since it started, so a frozen capture (?armr) shows exactly the same particles.
+ */
+export function createReloadFx(parent) {
+  const tex = dotTex([[0, 'rgba(255,255,255,0.95)'], [0.45, 'rgba(255,255,255,0.45)'], [1, 'rgba(255,255,255,0)']]);
+  const ringTex = dotTex([[0, 'rgba(255,255,255,0)'], [0.62, 'rgba(255,255,255,0)'], [0.82, 'rgba(255,255,255,1)'], [1, 'rgba(255,255,255,0)']]);
+  const glowMat = (map, color) => new THREE.SpriteMaterial({ map, color, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneFactor,
+    blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor, transparent: true, depthWrite: false, fog: false, toneMapped: false });
+  const hash = (i, k) => { const v = Math.sin(i * 127.1 + k * 311.7) * 43758.5453; return v - Math.floor(v); };
+  const make = (mat, n) => Array.from({ length: n }, () => { const s = new THREE.Sprite(mat.clone()); s.visible = false; s.frustumCulled = false; s.renderOrder = 40; parent.add(s); return s; });
+  const vapour = make(new THREE.SpriteMaterial({ map: tex, color: 0x9a8e98, transparent: true, depthWrite: false }), 5);
+  const sparks = make(glowMat(tex, new THREE.Color(4, 0.9, 2.4)), 10), ring = make(glowMat(tex, new THREE.Color(4, 0.7, 2.4)), 22), halo = make(glowMat(ringTex, new THREE.Color(3, 0.5, 1.8)), 1)[0];
+  for (const s of [...ring, halo]) s.material.depthTest = false; // the hit is under the palm: show it anyway
+  const off = (list) => { for (const s of list) s.visible = false; };
+  const _d = new THREE.Vector3(), _a = new THREE.Vector3(), _b = new THREE.Vector3();
+  return {
+    /** vapour and a few sparks leaving the well: origin, unit direction (parent space), seconds since the eject */
+    eject(o, dir, t) {
+      vapour.forEach((s, i) => { const life = 0.34 + 0.2 * hash(i, 1), u = t / life; s.visible = t >= 0 && u < 1; if (!s.visible) return;
+        _d.set(hash(i, 2) - 0.5, hash(i, 3) - 0.2, hash(i, 4) - 0.5).multiplyScalar(0.14).addScaledVector(dir, 0.16);
+        s.position.copy(o).addScaledVector(_d, (1 - Math.exp(-4 * t)) / 4 * 1.6); s.scale.setScalar(0.014 + 0.05 * Math.sqrt(u)); s.material.opacity = 0.22 * (1 - u); });
+      sparks.forEach((s, i) => { const life = 0.14 + 0.16 * hash(i, 5), u = t / life; s.visible = t >= 0 && u < 1; if (!s.visible) return;
+        _d.set(hash(i, 6) - 0.5, hash(i, 7) - 0.5, hash(i, 8) - 0.5).normalize().multiplyScalar(0.22 + 0.3 * hash(i, 9)).addScaledVector(dir, 0.35);
+        s.position.copy(o).addScaledVector(_d, t); s.position.y -= 0.9 * t * t; s.scale.setScalar(0.013 * (1 - u) + 0.003); });
+    },
+    /** the ring of sparks thrown off the well by the slam; dir = the well's axis, t = seconds since the slam */
+    slam(o, dir, t) {
+      _a.set(1, 0, 0).addScaledVector(dir, -dir.x).normalize(); _b.crossVectors(dir, _a);
+      ring.forEach((s, i) => { const life = 0.11 + 0.09 * hash(i, 11), u = t / life; s.visible = t >= 0 && u < 1; if (!s.visible) return;
+        const a = i / ring.length * 6.2832 + 0.2 * hash(i, 12), r = 0.035 + (0.34 + 0.3 * hash(i, 13)) * (1 - Math.exp(-9 * t)) / 9 * 2;
+        s.position.copy(o).addScaledVector(_a, Math.cos(a) * r).addScaledVector(_b, Math.sin(a) * r); s.scale.setScalar(0.008 * (1 - u) + 0.002); });
+      const u = t / 0.16; halo.visible = t >= 0 && u < 1; if (halo.visible) { halo.position.copy(o); halo.scale.setScalar(0.04 + 0.11 * Math.sqrt(u)); halo.material.opacity = 0.28 * (1 - u); }
+    },
+    off() { off(vapour); off(sparks); off(ring); halo.visible = false; },
+  };
+}

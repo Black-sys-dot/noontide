@@ -19,8 +19,9 @@ def unwrap(objs, angle=62, margin=0.002):
     bpy.ops.object.mode_set(mode='OBJECT')
 
 
-def bake(objs, res, outdir, prefix, big=None, contact=None):
+def bake(objs, res, outdir, prefix, big=None, contact=None, paint=None):
     """big: {material_key: scale} — UV islands of those materials get more texels
+    paint: fn(pos, albedo, orm, emit) edits the maps in place; pos = the baked point attribute 'restp' per texel
     contact: {occluders, arm, actions, distance} — a second, short-range AO with the armature posed against those objects
     (the soft shadow where fingers press on the grip). Without it, occluders never appear in the bake."""
     sc = bpy.context.scene
@@ -115,10 +116,22 @@ def bake(objs, res, outdir, prefix, big=None, contact=None):
     a[..., :3] *= shade ** 0.45          # soft AO, applied to the sRGB-encoded albedo
     if near is not None:
         a[..., :3] *= 0.45 + 0.55 * np.clip(pixels(near)[..., :1], 0, 1) ** 1.2
-    alb.pixels.foreach_set(a.ravel())
     orm = img('orm', 'Non-Color')
     p = np.ones((res, res, 4), dtype=np.float32)
     p[..., 0] = o_[..., 0]; p[..., 1] = r[..., 0]; p[..., 2] = mt[..., 0]
+    if paint:
+        pos = bpy.data.images.new(prefix + 'pos', res, res, alpha=False, float_buffer=True); pos.colorspace_settings.name = 'Non-Color'
+        for m in mats:
+            nt = m.node_tree; b = nt.nodes['Principled BSDF']
+            for k in ('Emission Color', 'Emission Strength'):
+                for l in list(b.inputs[k].links): nt.links.remove(l)
+            n = nt.nodes.new('ShaderNodeAttribute'); n.attribute_name = 'restp'
+            nt.links.new(n.outputs['Vector'], b.inputs['Emission Color']); b.inputs['Emission Strength'].default_value = 1.0
+        run(pos, 'EMIT')
+        e = pixels(emi)
+        paint(pixels(pos)[..., :3], a, p, e)
+        emi.pixels.foreach_set(e.ravel())
+    alb.pixels.foreach_set(a.ravel())
     orm.pixels.foreach_set(p.ravel())
     for name, im in (('albedo', alb), ('orm', orm), ('normal', nrm), ('emit', emi)):
         im.filepath_raw = os.path.join(outdir, f'{prefix}{name}.png'); im.file_format = 'PNG'; im.save()

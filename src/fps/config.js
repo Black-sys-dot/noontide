@@ -16,7 +16,7 @@ export const FPS_CFG = {
   saintDamage: 15, noonwifeDamage: 30, noonwifeStagger: 2, enemyDamage: 0.5, // enemyDamage scales moth / strawling / mask hits
   profiles: {
     arcflare: {
-      label: 'Arcflare Pistol', kind: 'cell', mag: 8, reload: 1.8, glb: '/assets/weapons/arcflare_fp.glb', json: '/assets/weapons/arcflare_fp.json',
+      label: 'Arcflare Pistol', kind: 'cell', mag: 8, reload: 1.65, glb: '/assets/weapons/arcflare_fp.glb', json: '/assets/weapons/arcflare_fp.json',
       length: 0.26, barrel: '-z',                  // glTF convention: barrel points to -Z; the loader flips it for the viewmodel
       offset: [0, 0, 0], adsOffset: [0, 0, 0],   // tunable camera-space hip / ADS offsets (x right, y up, z forward)
       nodes: { trigger: 'trigger', muzzle: 'muzzle_core', charm: 'charm', cell: 'cell', strips: 'emissive_strips' },

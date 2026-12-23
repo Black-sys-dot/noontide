@@ -3,11 +3,18 @@
  * The GLB is authored in the Arcflare's own model space, so it is parented to the gun model and follows every viewmodel motion
  * (vmHolder: bob, sway, aim, recoil, sprint, reload tilt). On top of that: the right index squeezes with the trigger node, and the
  * left hand has its own life: at the hip it is down out of the picture (one-handed hold), it comes up with the aim blend into the
- * two-handed grip, does the cell swap following the gun's `cell` node, and drinks a tonic.
- * Poses are one-frame clips in the GLB: grip / squeeze, gripaim / squeezeaim (right), support / relaxed / pinch / seat / bottle (left).
+ * two-handed grip, loads a fresh cell and drinks a tonic. The reload timeline comes from reload.js.
+ *
+ * Reload clips and nodes the GLB may carry (fallbacks in brackets): left 'cellhold' [pinch], left 'cellpalm' [the holding hand drives the cell home],
+ * right 'spin' [grip with the other fingers opened], and an empty 'cell_anchor' under hand_L. cell_anchor's frame is
+ * the gun's `cell` node frame: same origin (the node's pivot) and same axes, so the cell sits in it with an identity
+ * transform. Without it an anchor is derived from where the 'pinch' hand holds the seated cell.
+ * Poses are one-frame clips in the GLB: grip / squeeze, gripaim / squeezeaim / spin (right), support / relaxed / pinch / seat / bottle /
+ * cellhold / cellpalm (left).
  * The right hand turns behind the backstrap as the aim blend comes in (gripaim + the mesh's `aim` morph target).
  */
 import * as THREE from 'three';
+import { cellPath, HAND_START_CAM } from './reload.js';
 
 export const ARMS_URL = '/assets/player/arms_fp.glb';
 /** hip pose with arms: higher, closer to centre and canted a little so the gun and the right glove read (build_arms.py uses the same) */
@@ -89,11 +96,35 @@ export async function createArms({ loader, model, camera, maxAniso = 8 }) {
   }
 
   // ---- left-arm helpers: the forearm bone is the arm's root, its parent space is the gun model
-  const armL = bones.forearm_L, off = V(0, 0, 0);
+  const armL = bones.forearm_L;
   model.add(root);
   // where the bottle anchor sits relative to the forearm while holding it (constant: the fingers do not move during the sip)
   const anchorInArm = new THREE.Matrix4();
   if (anchor && armL) { blend([['bottle', 1]], leftNames); model.updateWorldMatrix(true, true); anchorInArm.copy(armL.matrixWorld).invert().multiply(anchor.matrixWorld); }
+  // ---- reload poses, with stand-ins until the GLB has them
+  const HOLD = poses.cellhold ? 'cellhold' : 'pinch', PALM = poses.cellpalm ? 'cellpalm' : HOLD;
+  if (!poses.spin) {
+    const S = poses.spin = {};
+    for (const n of rightNames) {
+      const g = poses.grip?.[n]; const e = S[n] = { q: (g?.q || restQ[n]).clone(), p: g?.p };
+      if (/^(middle|ring|pinky)_/.test(n)) e.q.slerp(restQ[n], 0.7); else if (/^thumb_/.test(n)) e.q.slerp(restQ[n], 0.45);
+    }
+  }
+  const cellNode = model.getObjectByName('cell');
+  let cellAnchor = root.getObjectByName('cell_anchor');
+  if (!cellAnchor && cellNode && bones.hand_L) {
+    cellAnchor = new THREE.Object3D(); cellAnchor.name = 'cell_anchor_fallback';
+    blend([[HOLD, 1]], leftNames); model.updateWorldMatrix(true, true); cellNode.updateWorldMatrix(true, false);
+    // the 'pinch' hand comes at the base plate from the side: turned a quarter turn about the cell it holds it from below,
+    // palm under it and the cell standing clear above the fingers
+    const c = cellNode.getWorldPosition(new THREE.Vector3()); const s = model.getWorldScale(new THREE.Vector3()).x;
+    c.add(new THREE.Vector3(0, -0.012, 0.003).multiplyScalar(s).applyQuaternion(model.getWorldQuaternion(new THREE.Quaternion())));
+    const axis = new THREE.Vector3(0, 0, 1).applyQuaternion(model.getWorldQuaternion(new THREE.Quaternion()));
+    const turn = new THREE.Matrix4().makeTranslation(c.x, c.y, c.z).multiply(new THREE.Matrix4().makeRotationAxis(axis, Math.PI / 2)).multiply(new THREE.Matrix4().makeTranslation(-c.x, -c.y, -c.z));
+    const hand = poses.cellhold ? bones.hand_L.matrixWorld.clone() : turn.multiply(bones.hand_L.matrixWorld);
+    const rel = hand.invert().multiply(cellNode.matrixWorld);
+    rel.decompose(cellAnchor.position, cellAnchor.quaternion, cellAnchor.scale); bones.hand_L.add(cellAnchor);
+  }
   blend([['support', 1]], leftNames); blend([['grip', 1]], rightNames);
 
   const _m = new THREE.Matrix4(), _cam = new THREE.Matrix4(), _des = new THREE.Matrix4(), _inv = new THREE.Matrix4();
@@ -110,35 +141,53 @@ export async function createArms({ loader, model, camera, maxAniso = 8 }) {
 
   const dbgT = parseFloat(new URLSearchParams(location.search).get('armt')); // ?armt=<s>: freeze the tonic animation there (captures)
   const DRINK = 1.55; // seconds the tonic animation lasts
-  // captures only: ?armr=<s> freezes the cell reload at that time, ?armads=<0..1> freezes the hip-to-aim blend
-  const Q = new URLSearchParams(location.search), dbgR = parseFloat(Q.get('armr')), dbgA = parseFloat(Q.get('armads')), dbgS = parseFloat(Q.get('armsprint'));
+  // captures only (?armr=<s>, the reload freeze, lives in fps.js): ?armads=<0..1> freezes the hip-to-aim blend
+  const Q = new URLSearchParams(location.search), dbgA = parseFloat(Q.get('armads')), dbgS = parseFloat(Q.get('armsprint'));
+  const _T = new THREE.Matrix4(), _A = new THREE.Matrix4(), _R = new THREE.Matrix4(), _tp = V(0, 0, 0), _tq = new THREE.Quaternion(), _pp = V(0, 0, 0), _pq = new THREE.Quaternion(), _bs = V(1, 1, 1), _ax = V(0, 0, 0), _c = V(0, 0, 0), _st = V(0, 0, 0), _1 = V(1, 1, 1), _I = new THREE.Quaternion();
+  const setForearm = (name, p, q) => { const e = poses[name]?.forearm_L; p.copy(e?.p || restP.forearm_L); q.copy(e?.q || restQ.forearm_L); };
+  /** place the left forearm for the reload: rl = reload.js pose, cell = the gun's cell node, support = the aim blend */
+  function reloadArm(rl, cell, dir, support, unmove) {
+    const h = rl.hand; if (!armL) return;
+    // base placement: where the hand would be without a reload
+    // (the lowered hand stays with the body: the gun's flick and roll must not swing it into view)
+    setForearm('relaxed', _bp, _bq); if (unmove) { _bp.applyMatrix4(unmove); _bq.premultiply(_q.setFromRotationMatrix(unmove)); }
+    setForearm('support', _pp, _pq); _bp.lerp(_pp, support); _bq.slerp(_pq, support);
+    if (h.w <= 0 || !cellAnchor || !cell) { armL.position.copy(_bp); armL.quaternion.copy(_bq); return; }
+    // where the cell should be (gun space) and the forearm that puts the anchor there
+    _cam.compose(camera.position, camera.quaternion, _1); model.updateWorldMatrix(true, false); _inv.copy(model.matrixWorld).invert();
+    _st.fromArray(HAND_START_CAM).applyMatrix4(_cam).applyMatrix4(_inv);
+    _c.fromArray(cellPath(_st.toArray(), cell.pos.toArray(), dir, h.u));
+    // on the way up it swings out towards the eye, where the fresh cell is seen
+    _ax.set(0.0, 0.035, 0.085).applyQuaternion(camera.quaternion).transformDirection(_inv).multiplyScalar(0.095 * Math.sin(Math.PI * h.u)); _c.add(_ax);
+    // without a 'cellpalm' clip the holding hand keeps the cell and drives it home itself
+    if (!poses.cellpalm && h.u >= 1) _c.set(cell.pos.x + dir[0] * rl.protr, cell.pos.y + dir[1] * rl.protr, cell.pos.z + dir[2] * rl.protr);
+    armL.updateWorldMatrix(true, true); _A.copy(armL.matrixWorld).invert().multiply(cellAnchor.matrixWorld);
+    _T.compose(_c, _I, _1).multiply(_A.invert()); _T.decompose(_tp, _tq, _bs);
+    // the flip of the wrist: a twist about the forearm itself, unwinding before the cell reaches the well
+    if (Math.abs(h.twist) > 1e-4) { _ax.subVectors(_c, _tp).normalize(); _R.makeRotationAxis(_ax, -h.twist); _tp.sub(_c).applyMatrix4(_R).add(_c); _tq.premultiply(_q.setFromRotationMatrix(_R)); }
+    // the palm under the base, which drives the cell home
+    if (poses.cellpalm && h.palm > 0) { setForearm(PALM, _pp, _pq); const k = rl.protr; _pp.x += dir[0] * k; _pp.y += dir[1] * k; _pp.z += dir[2] * k; _tp.lerp(_pp, h.palm); _tq.slerp(_pq, h.palm); }
+    armL.position.copy(_bp).lerp(_tp, h.w); armL.quaternion.copy(_bq).slerp(_tq, h.w);
+  }
+
   /** called once a frame after the gun's own node animation. S = fps state, P = player, cell = {n, pos} gun cell node */
-  function update(dt, { S, P, C, ads, cooldown, cell, trigger }) {
+  function update(dt, { S, P, C, ads, cooldown, cell, trigger, rl, cellDir, unmove }) {
     if (dbgA >= 0 && C) C.aimT = dbgA;
-    if (dbgR >= 0 && S.reload) S.reload.t = dbgR;
     if (dbgS >= 0 && P) { P.sprint = true; P.grounded = true; P.speed = 6; P.phase = dbgS; } // ?armsprint=<phase>
     // right hand: locked to the grip (hip hold, or turned behind the backstrap when aiming), only the trigger finger moves
     const pull = Math.min(1, Math.max(0, trigger || 0)), aim = ss(0.05, 0.95, ads);
-    blend([['grip', (1 - aim) * (1 - pull)], ['squeeze', (1 - aim) * pull], ['gripaim', aim * (1 - pull)], ['squeezeaim', aim * pull]], rightNames);
-    for (const m of morphs) m.morphTargetInfluences[0] = aim;
+    const spin = rl ? rl.spinHand : 0, held = 1 - spin;
+    blend([['grip', (1 - aim) * (1 - pull) * held], ['squeeze', (1 - aim) * pull * held], ['gripaim', aim * (1 - pull) * held], ['squeezeaim', aim * pull * held], ['spin', spin]], rightNames);
+    for (const m of morphs) m.morphTargetInfluences[0] = aim * held;
 
-    const r = S.reload;
-    let support = ss(0.05, 0.95, ads), pinch = 0, seat = 0, bottle = 0;
-    let relaxed = 1 - support;
-    off.set(0, 0, 0);
-    if (r && r.kind === 'cell') {
-      const rt = r.t, k = ss(0.02, 0.30, rt) * (1 - ss(1.42, 1.74, rt));                     // comes up from below, leaves again
-      const palm = ss(1.18, 1.30, rt);                                                     // fingers open, the palm drives the cell home
-      pinch = k * (1 - palm); seat = k * palm; support *= 1 - k; relaxed *= 1 - k;
-      if (cell) off.subVectors(cell.n.position, cell.pos).multiplyScalar(k);              // the hand carries the cell
-      const away = ss(0.60, 0.84, rt) * (1 - ss(0.90, 1.12, rt));                         // ...drops the spent one, fetches a fresh one
-      off.x -= 0.075 * away; off.y -= 0.085 * away; off.z += 0.06 * away;
-      const slap = Math.sin(Math.min(1, Math.max(0, (rt - 1.28) / 0.18)) * Math.PI);
-      off.y += 0.012 * slap - 0.02 * palm * (1 - ss(1.28, 1.34, rt));
-    }
+    let support = ss(0.05, 0.95, ads), bottle = 0;
+    const ads01 = support;
+    let relaxed = 1 - support, hold = 0, palm = 0;
+    const r = S.reload || rl;
+    if (rl && rl.hand.w > 0) { const k = rl.hand.w; hold = k * (1 - rl.hand.palm); palm = k * rl.hand.palm; support *= 1 - k; relaxed *= 1 - k; }
 
     // tonic: the cooldown timer starts at `cooldown` the moment it is used
-    const tt = dbgT >= 0 ? dbgT : S.tonic > 0 ? cooldown - S.tonic : 99;
+    const tt = dbgT >= 0 ? dbgT : S.tonic > 0 && !S.tonicSilent ? cooldown - S.tonic : 99;
     let drinkW = 0;
     if (tt < DRINK && anchor && !r) {
       drinkW = ss(0.06, 0.45, tt) * (1 - ss(1.15, DRINK, tt));
@@ -147,8 +196,8 @@ export async function createArms({ loader, model, camera, maxAniso = 8 }) {
     }
     if (tonic) tonic.visible = tt > 0.12 && tt < 1.42 && !r;
 
-    blend([['support', support], ['relaxed', relaxed], ['pinch', pinch], ['seat', seat], ['bottle', bottle]], leftNames);
-    armL.position.add(off);
+    blend([['support', support], ['relaxed', relaxed], [HOLD, hold], [PALM, palm], ['bottle', bottle]], leftNames);
+    if (rl) reloadArm(rl, cell, cellDir, ads01, unmove);
     if (drinkW > 0) {
       const tip = ss(0.45, 0.78, tt) * (1 - ss(1.08, 1.3, tt));
       bottleAt(V(-0.11 + 0.055 * tip, -0.17 + 0.06 * tip - 0.14 * (1 - drinkW), -0.56 + 0.08 * tip),
@@ -156,5 +205,5 @@ export async function createArms({ loader, model, camera, maxAniso = 8 }) {
       armL.position.lerp(_bp, drinkW); armL.quaternion.slerp(_bq, drinkW);
     }
   }
-  return { root, update };
+  return { root, update, cellAnchor };
 }

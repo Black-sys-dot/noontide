@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import { FPS_CFG as CFG } from './config.js';
 import { createSound } from './sound.js';
 import { createArms, ARMS_HIP, ARMS_HIP_ROT } from './arms.js';
-import { createFx } from './fx.js';
+import { createFx, createReloadFx } from './fx.js';
+import * as RL from './reload.js';
+import { rlCheck } from './reload-check.js';
 import { createHud } from './hud.js';
 import { NOONWIFE } from '../monsters/noonwife.js';
 import { SAINT } from '../monsters/hollowSaint.js';
@@ -94,6 +96,129 @@ export function initFps(o) {
   }
   const muzzle = new THREE.Vector3(0, 0.02, 0.18); let N = {};
   const charm = { ax: 0, az: 0, vx: 0, vz: 0, n: 0, p1: new THREE.Vector3(), p2: new THREE.Vector3(), pStrafeV: 0, pFwdV: 0, pyaw: C.yaw, ppitch: C.pitch, pDyaw: 0, pDpitch: 0 };
+  // --- cell reload (timeline: reload.js). The spent cell is a dead, opaque clone that flies; the fresh one rides in the left hand.
+  const dbgR = parseFloat(Q.get('armr')), dbgK = Q.get('armshort');   // captures: ?armr=<s> freezes the reload there, ?armshort = the short one
+  const reloadFx = createReloadFx(vm), uFill = { value: 1 };
+  let spentCell = null, heldCell = null, gunNode = null, gunModel = null, fade = null;
+  const _hp = new THREE.Vector3(), _hq = new THREE.Quaternion(), _eu = new THREE.Euler(), _rq = new THREE.Quaternion(), _rv = new THREE.Vector3(), _rv2 = new THREE.Vector3(), _rv3 = new THREE.Vector3(), _rm = new THREE.Matrix4(), _gm = new THREE.Matrix4(), _rs = new THREE.Vector3(), _one = new THREE.Vector3(1, 1, 1), _X = new THREE.Vector3(1, 0, 0), _pivot = new THREE.Vector3().fromArray(RL.TRIGGER_PIVOT), _rq2 = new THREE.Quaternion();
+  const cellCopy = (node, dead) => { const c = node.clone(true); c.traverse((m) => { if (!m.isMesh) return; m.frustumCulled = false;
+    const list = [].concat(m.material).map((mt) => { const k = mt.clone(); k.transparent = false; k.opacity = 1; if (dead) { k.emissive?.setRGB(0, 0, 0); k.emissiveIntensity = 0; k.color?.multiplyScalar(0.42); } return k; });
+    m.material = Array.isArray(m.material) ? list : list[0]; }); c.position.set(0, 0, 0); c.quaternion.identity(); c.visible = false; return c; };
+  /** make a material's glow run back up the gun after the slam: base, rear bar, side strips (back to front), cat emblem, muzzle (uFill 0..1) */
+  function refillable(mt) {
+    const prev = mt.onBeforeCompile, key = mt.customProgramCacheKey();
+    mt.onBeforeCompile = (sh, r) => { prev.call(mt, sh, r); sh.uniforms.uFill = uFill;
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vGunP;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvGunP = position;');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vGunP;\nuniform float uFill;').replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+if (uFill < 0.999) { float at = vGunP.y < -0.01 ? 0.04 : vGunP.z > 0.04 ? 0.2 : vGunP.z < -0.176 ? 0.9 : (vGunP.y > 0.041 && vGunP.z > -0.012 && vGunP.z < 0.025) ? 0.76 : 0.3 + 0.36 * clamp((0.04 - vGunP.z) / 0.215, 0.0, 1.0);
+  float f = uFill * 1.04; float lit = step(at, f); float front = lit * (1.0 - smoothstep(0.0, 0.13, f - at)); totalEmissiveRadiance *= mix(0.04, 1.0, lit) + 2.6 * front; }`); };
+    mt.customProgramCacheKey = () => key + '-refill'; mt.needsUpdate = true;
+  }
+  /** a charged cell: pink bands, lit edges and its own pink parts glowing (amount = uniform `u`) */
+  function charged(mt, u) {
+    mt.onBeforeCompile = (sh) => { sh.uniforms.uCG = u;
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vCellP;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvCellP = position;');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vCellP;\nuniform float uCG;').replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+{ float sat = max(max(diffuseColor.r, diffuseColor.g), diffuseColor.b) - min(min(diffuseColor.r, diffuseColor.g), diffuseColor.b);
+  float band = step(abs(vCellP.y + 0.0135), 0.0022) + step(abs(vCellP.y - 0.006), 0.0018) + step(abs(vCellP.y - 0.022), 0.0018);
+  float rim = pow(1.0 - clamp(abs(dot(normal, normalize(vViewPosition))), 0.0, 1.0), 2.0);
+  totalEmissiveRadiance += uCG * (vec3(1.0, 0.06, 0.42) * (1.7 * band + 0.7 * rim + 0.03) + diffuseColor.rgb * smoothstep(0.08, 0.35, sat) * 0.55); }`); };
+    mt.customProgramCacheKey = () => 'cell-charged'; mt.needsUpdate = true;
+  }
+  const uGunCell = { value: 0 }, uHandCell = { value: 1 };
+  function setupReload(model) {
+    gunModel = model; gunNode = model.getObjectByName('arcflare') || null;
+    const cn = N.cell; if (!cn) return;
+    spentCell = cellCopy(cn.n, true); vm.add(spentCell); heldCell = cellCopy(cn.n, false);
+    heldCell.traverse((m) => { if (m.isMesh) for (const mt of [].concat(m.material)) charged(mt, uHandCell); });
+    for (const mt of cn.mats || []) charged(mt, uGunCell);
+    for (const mt of N.strips?.mats || []) refillable(mt);
+    if (gunNode) model.add(trail);
+  }
+  // the spin's light streaks: two hair-thin soft threads trailing the glowing corners of the muzzle, gone in 0.08 s
+  const TRAIL_N = 20, TRAILS = [-0.019, 0.019], trail = (() => {
+    const g = new THREE.BufferGeometry(), idx = [], n = TRAIL_N * 3 * TRAILS.length;
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3)); g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+    for (let r = 0; r < TRAILS.length; r++) for (let i = 0; i < TRAIL_N - 1; i++) for (let e = 0; e < 2; e++) { const a = (r * TRAIL_N + i) * 3 + e; idx.push(a, a + 1, a + 3, a + 1, a + 4, a + 3); }
+    g.setIndex(idx);
+    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, transparent: true, depthTest: true, depthWrite: false, toneMapped: false, fog: false,
+      blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor }));
+    m.frustumCulled = false; m.visible = false; return m;
+  })();
+  function drawTrail(run, p, gain) {
+    const speed = run && p ? Math.min(1, Math.max(0, Math.abs(p.spinRate) - 4) / 9) : 0;
+    trail.visible = speed > 0.02; if (!trail.visible) return;
+    const pos = trail.geometry.attributes.position, col = trail.geometry.attributes.color;
+    for (let i = 0; i < TRAIL_N; i++) {
+      const u = i / (TRAIL_N - 1), q = RL.sample(run.variant, run.t - 0.075 * u), a = q.spin || (p.spin < -Math.PI ? -2 * Math.PI : 0);
+      _rq.setFromAxisAngle(_X, a); _rv3.copy(_pivot).sub(_rv.copy(_pivot).applyQuaternion(_rq)); _rv3.x += RL.SPIN_OFFSET[0] * q.spinShift; _rv3.y += RL.SPIN_OFFSET[1] * q.spinShift; _rv3.z += RL.SPIN_OFFSET[2] * q.spinShift;
+      const k = gain * speed * (1 - u) ** 3, w = 0.0024 * (1 - 0.6 * u); // thin, tapering
+      TRAILS.forEach((x, r) => { for (let e = 0; e < 3; e++) { const at = (r * TRAIL_N + i) * 3 + e, c = e === 1 ? k : 0; // bright core, soft edges
+        _rv.set(x + (e - 1) * w, 0.05, -0.186).applyQuaternion(_rq).add(_rv3); pos.setXYZ(at, _rv.x, _rv.y, _rv.z); col.setXYZ(at, 1.1 * c, 0.22 * c, 0.66 * c); } });
+    }
+    pos.needsUpdate = col.needsUpdate = true;
+  }
+  /** this frame's reload pose: the running reload, or an interrupted one blending back to the hold */
+  const reloadPose = () => { const r = S.reload; if (r && r.kind === 'cell') return RL.sample(r.variant, r.t); return fade ? RL.faded(RL.sample(fade.variant, fade.t), 1 - ss(0, RL.FADE, fade.age)) : null; };
+  const spinNode = (node, angle, shift) => { _rq.setFromAxisAngle(_X, angle); node.quaternion.copy(_rq); node.position.copy(_pivot).sub(_rv.copy(_pivot).applyQuaternion(_rq)); node.position.x += RL.SPIN_OFFSET[0] * shift; node.position.y += RL.SPIN_OFFSET[1] * shift; node.position.z += RL.SPIN_OFFSET[2] * shift; };
+  /** vmHolder transform = the hold (basePos, baseQuat) plus the reload's gun motion, weakened a little while aiming */
+  function holderWith(p, basePos, baseQuat, ads, pos, quat) {
+    const g = p.gun, k = 1 - 0.4 * ads; _eu.set(g.pitch * k, g.yaw * k, g.roll * k, 'YXZ'); pos.copy(basePos); pos.x += g.x * (1 - 0.3 * ads); pos.y += g.y * (1 - 0.5 * ads); pos.z += g.z; quat.setFromEuler(_eu).multiply(baseQuat);
+  }
+  /** gun space -> vm space at the moment `t` of the reload (where the eject and the slam happened) */
+  function gunAt(variant, t, basePos, baseQuat, ads, out) {
+    const p = RL.sample(variant, t); holderWith(p, basePos, baseQuat, ads, _hp, _hq); out.compose(_hp, _hq, _one);
+    wRoot.updateMatrix(); gunModel.updateMatrix(); out.multiply(wRoot.matrix).multiply(gunModel.matrix);
+    if (gunNode) { _rq2.setFromAxisAngle(_X, p.spin); _rv3.copy(_pivot).sub(_rv.copy(_pivot).applyQuaternion(_rq2)); _rv3.x += RL.SPIN_OFFSET[0] * p.spinShift; _rv3.y += RL.SPIN_OFFSET[1] * p.spinShift; _rv3.z += RL.SPIN_OFFSET[2] * p.spinShift; out.multiply(_rm.compose(_rv3, _rq2, _one)); }
+    return out;
+  }
+  const _baseP = new THREE.Vector3(), _baseQ = new THREE.Quaternion(), _org = new THREE.Vector3(), _dir = new THREE.Vector3();
+  const unmove = new THREE.Matrix4(), _um = new THREE.Matrix4();
+  /** everything the reload does to the gun, its cell and the effects (the hands: arms.js) */
+  function applyReload(p, ads) {
+    _baseP.copy(vmHolder.position); _baseQ.copy(vmHolder.quaternion);
+    if (p) holderWith(p, _baseP, _baseQ, ads, vmHolder.position, vmHolder.quaternion);
+    if (p && gunModel) { // gun space: where a thing that stays with the body went while the gun moved
+      wRoot.updateMatrix(); gunModel.updateMatrix(); _um.copy(wRoot.matrix).multiply(gunModel.matrix);
+      unmove.compose(vmHolder.position, vmHolder.quaternion, _one).multiply(_um).invert().multiply(_gm.compose(_baseP, _baseQ, _one)).multiply(_um);
+    }
+    if (gunNode) spinNode(gunNode, p ? p.spin : 0, p ? p.spinShift : 0);
+    drawTrail(S.reload?.kind === 'cell' ? S.reload : fade, p, 1 - 0.75 * ads);
+    uFill.value = p ? p.fill : 1;
+    // the seated fresh cell keeps its charge glow and lets it die down as the reload ends
+    const act = S.reload?.kind === 'cell' ? S.reload : fade, A = act && RL.VARIANTS[act.variant];
+    const glow = p && act && act.t >= A.handoff ? (1 - ss(A.dur - 0.4, A.dur, act.t)) * (fade ? 1 - ss(0, RL.FADE, fade.age) : 1) : 0;
+    uGunCell.value = glow;
+    const cn = N.cell; if (!cn) return;
+    const dir = PROF.axes.cellDir, inWell = !p || p.cell === 'well', k = p ? p.protr : 0;
+    cn.n.visible = inWell; cn.n.position.set(cn.pos.x + dir[0] * k, cn.pos.y + dir[1] * k, cn.pos.z + dir[2] * k);
+    if (heldCell) { if (arms?.cellAnchor && heldCell.parent !== arms.cellAnchor) arms.cellAnchor.add(heldCell); heldCell.visible = !!p && p.cell === 'hand' && p.hand.w > 0; }
+    // (after an interrupt the effects already in the air finish on their own clock)
+    const run = S.reload?.kind === 'cell' ? S.reload : fade && fade.ejected ? { variant: fade.variant, t: fade.t + fade.age } : null;
+    if (spentCell) spentCell.visible = false;
+    reloadFx.off();
+    if (!run || !p || !gunModel) return;
+    const T = RL.VARIANTS[run.variant], tau = run.t - T.eject;
+    if (tau >= 0 && tau < RL.FLIGHT_TIME + 0.2) {
+      gunAt(run.variant, T.eject, _baseP, _baseQ, ads, _gm); _gm.decompose(_hp, _rq2, _rs);
+      _dir.fromArray(dir).applyQuaternion(_rq2).normalize(); _org.copy(cn.pos).applyMatrix4(_gm).addScaledVector(_dir, 0.02);
+      reloadFx.eject(_org, _dir, tau);
+      if (spentCell && tau < RL.FLIGHT_TIME) {
+        const fl = RL.flight([_dir.x * 0.45 - 0.08, _dir.y * 0.45 + 0.20, _dir.z * 0.3 - 0.05], tau);
+        _rq.setFromAxisAngle(_rv.set(0.85, 0.2, 0.5).normalize(), fl.angle); _rq.multiply(_rq2);
+        _rv2.set(0, 0.0075, -0.003); // the cell mesh's centre from its pivot: tumble about that
+        _rv3.copy(_org).add(_rv.copy(_rv2).applyQuaternion(_rq2)).sub(_rv2.applyQuaternion(_rq));
+        spentCell.position.set(_rv3.x + fl.d[0], _rv3.y + fl.d[1], _rv3.z + fl.d[2]); spentCell.quaternion.copy(_rq); spentCell.scale.copy(_rs); spentCell.visible = true;
+      }
+    }
+    const since = run.t - T.slam;
+    if (since >= 0 && since < 0.32) {
+      vmHolder.updateMatrix(); wRoot.updateMatrix(); gunModel.updateMatrix(); _gm.copy(vmHolder.matrix).multiply(wRoot.matrix).multiply(gunModel.matrix); _gm.decompose(_hp, _rq2, _rs);
+      _dir.fromArray(dir).applyQuaternion(_rq2).normalize(); _org.copy(cn.pos).applyMatrix4(_gm).addScaledVector(_dir, 0.004); // the mouth of the grip
+      reloadFx.slam(_org, _dir, since);
+    }
+  }
+
   function setupWeapon(root, prof) {
     wRoot = root; PROF = prof; ENERGY = prof.kind === 'cell';
     root.traverse((m) => { if (!m.isMesh) return; m.frustumCulled = false; for (const mt of [].concat(m.material)) for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap']) if (mt[k]) { mt[k].anisotropy = maxA; mt[k].needsUpdate = true; } });
@@ -127,7 +252,7 @@ export function initFps(o) {
   setupWeapon(revRoot, CFG.profiles.revolver);
   let arcReady = Promise.resolve();
   if (Q.has('energytest')) { setupWeapon(revRoot, CFG.profiles.arcflare); S.loaded = Array(8).fill(true); } // capture: energy-weapon effects on the revolver mesh (no nodes)
-  else if (CFG.active === 'arcflare') arcReady = loadArcflare();
+  else if (CFG.active === 'arcflare' && !Q.has('revolver')) arcReady = loadArcflare(); // ?revolver = the old brass one (checks)
   async function loadArcflare() {
     const P0 = Q.get('gun') !== 'v1' ? { ...CFG.profiles.arcflare, glb: '/assets/weapons/arcflare_fp_v2.glb', json: '/assets/weapons/arcflare_fp_v2.json', whitePanel: { lo: 0.45, hi: 0.8, tint: [0.9, 0.85, 0.9] }, spill: true, triggerPull: -0.31 } : CFG.profiles.arcflare; // v2 is the default; ?gun=v1 = the old model
     try {
@@ -158,7 +283,7 @@ export function initFps(o) {
       VM_POSE.revolver = pose;
       if (J?.muzzle_point) P0.muzzlePoint = J.muzzle_point; if (J?.nodes?.cell?.eject_dir) P0.axes.cellDir = J.nodes.cell.eject_dir;
       model.updateMatrixWorld(true); wrap.userData.model = model;
-      setupWeapon(wrap, P0); S.loaded = Array(P0.mag).fill(true); S.reload = null;
+      setupWeapon(wrap, P0); setupReload(model); S.loaded = Array(P0.mag).fill(true); S.reload = null;
       if (P0.spill && N.strips?.mats) model.traverse((m) => { if (m.isMesh && m.material.name === 'arcflare_body') { m.material.userData.e0 = m.material.emissiveIntensity; N.strips.mats.push(m.material); } }); // the baked glow spill dims with the strips
       hud.setAmmo(ammo(), 0); console.info('[fps] Arcflare GLB active, nodes:', Object.keys(N).join(','));
       if (Q.get('char') !== '1') { try { arms = await createArms({ loader: ld, model, camera, maxAniso: maxA }); if (!qv('vmhip')) pose.hip = ARMS_HIP; if (!qv('vmrot')) pose.hipRot = ARMS_HIP_ROT; } catch (e) { console.warn('[fps] arms unavailable', e?.message || e); } } // the Surveyor's gloves (src/fps/arms.js); ?char=1 = gun alone
@@ -243,7 +368,11 @@ export function initFps(o) {
   const _mw = new THREE.Vector3();
   function fire() {
     if (!S.started || S.paused || S.dead || S.ended || S.cd > 0) return false;
-    if (S.reload) { if (ammo() < 1) return false; cancelReload(); }
+    if (S.reload) {
+      if (ammo() < 1) return false;
+      if (S.reload.kind === 'cell' && S.reload.ejected && S.reload.t < S.reload.end * RL.FIRE_FROM) return false; // hands are busy
+      cancelReload();
+    }
     if (ammo() < 1) { S.cd = 0.3; ENERGY ? snd.fizzle() : snd.dry(); return false; }
     let s = S.cur; for (let i = 0; i < PROF.mag && !S.loaded[s]; i++) s = (s + 1) % PROF.mag; S.loaded[s] = false; S.cur = (s + 1) % PROF.mag; if (!ENERGY) { S.cylDeg -= 60; S.cylTarget += Math.PI / 3; } S.pulse = 1;
     S.cd = CFG.fireInterval; S.since = 0; S.shots++; S.cocked = false; vmS.recoil = 1; ENERGY ? snd.zap() : snd.shot(); S.charmKick = 1;
@@ -257,25 +386,35 @@ export function initFps(o) {
   }
   function reload() {
     if (S.reload || S.dead || S.paused || !S.started || ammo() >= PROF.mag) return false;
-    if (ENERGY) { S.reload = { t: 0, kind: 'cell', end: PROF.reload, tClose: 9, n: 0, missing: 0 }; return true; }
+    if (ENERGY) {
+      const variant = ammo() > 0 ? 'short' : 'full';
+      if (S.tonic > 0 && !S.tonicSilent && CFG.tonicCooldown - S.tonic < 1.55) { S.autoReload = 1.56 - (CFG.tonicCooldown - S.tonic); return false; } // drink first
+      fade = null; S.reload = { t: 0, kind: 'cell', variant, end: RL.VARIANTS[variant].dur, tClose: 9, n: 0, missing: 0 }; return true;
+    }
     const missing = PROF.mag - ammo(); S.reload = { t: 0, n: 0, missing, gate: 0, step: 0, ejected: false, tClose: 0.8 + missing * 0.22, end: 0.8 + missing * 0.22 + 0.5 }; S.reload.end = Math.max(S.reload.end, PROF.reload * missing / PROF.mag + 0.9); return true;
   }
-  function cancelReload() { if (S.reload) { S.reload.t = Math.max(S.reload.t, S.reload.end - 0.25); S.reload.cancel = true; S.reload.closed = true; S.reload.t = S.reload.end - 0.25; } }
+  function cancelReload() { if (S.reload?.kind === 'cell') { fade = { variant: S.reload.variant, t: S.reload.t, age: 0, ejected: !!S.reload.ejected }; S.reload = null; return; } if (S.reload) { S.reload.t = Math.max(S.reload.t, S.reload.end - 0.25); S.reload.cancel = true; S.reload.closed = true; S.reload.t = S.reload.end - 0.25; } }
   const reloadEnv = () => { const r = S.reload; if (!r) return 0; return ss(0, 0.4, r.t) * (1 - ss(r.end - 0.3, r.end, r.t)); };
   function stepReload(dt) {
-    const r = S.reload; if (!r) return; r.t += dt * (S.perk?.reload ?? 1);
-    if (r.kind === 'cell') { if (r.t > 0.3 && !r.ejected) { r.ejected = true; S.loaded.fill(false); snd.cellOut(); hud.setAmmo(0, 0); } if (r.t > 1.15 && !r.opened) { r.opened = true; S.loaded.fill(true); snd.cellIn(); hud.setAmmo(ammo(), 0); } if (r.t >= r.end) S.reload = null; return; }
+    if (fade && (fade.age += dt) >= RL.FADE) fade = null;
+    const r = S.reload; if (!r) return; const t0 = r.t; r.t += dt * (S.perk?.reload ?? 1);
+    if (r.kind === 'cell') {
+      if (dbgR >= 0) r.t = Math.min(dbgR, r.end);
+      for (const e of RL.eventsIn(r.variant, t0, r.t)) {
+        if (e === 'eject') { r.ejected = true; S.loaded.fill(false); snd.reloadEject(); hud.setAmmo(0, 0); }
+        else if (e === 'whoosh') snd.whoosh(0); else if (e === 'whoosh2') snd.whoosh(1); else if (e === 'catch') snd.spinCatch();
+        else if (e === 'slam') { r.opened = true; S.loaded.fill(true); S.kickV += 1.1; snd.slam(); hud.setAmmo(ammo(), 0); }
+        else if (e === 'power') snd.powerUp();
+      }
+      if (r.t >= r.end && !(dbgR >= 0)) S.reload = null;
+      return;
+    }
     if (r.t > 0.4 && !r.opened) { r.opened = true; snd.gate(true); }
     if (r.t > 0.55 && !r.ejected) { r.ejected = true; snd.eject(); }
     while (r.n < r.missing && r.t > 0.8 + r.n * 0.22) { let s = S.cur; for (let i = 0; i < PROF.mag && S.loaded[s]; i++) s = (s + 1) % PROF.mag; S.loaded[s] = true; S.cur = (s + 1) % PROF.mag; S.cylDeg -= 60; S.cylTarget += Math.PI / 3; r.n++; snd.load(r.n); hud.setAmmo(ammo(), S.cylDeg); }
     if (r.t > r.tClose && !r.closed) { r.closed = true; snd.gate(false); }
     if (r.t >= r.end) S.reload = null;
   }
-  // cell reload timeline: 0.3-0.62 the spent cell slides out, 0.62-0.92 it drops a short distance and fades, 0.95-1.3 a fresh cell slides in from below; strips dim then re-power
-  const cellPhase = () => { const r = S.reload; if (!r || r.kind !== 'cell') return { y: 0, vis: true, power: 1, spin: 0, alpha: 1 }; const t = r.t;
-    const y = t < 0.62 ? ss(0.3, 0.62, t) : t < 0.92 ? 1 + 0.7 * ss(0.62, 0.92, t) : t < 1.3 ? 1.0 - ss(0.95, 1.3, t) : 0;
-    const alpha = t < 0.44 ? 1 : t < 0.92 ? 1 - ss(0.44, 0.86, t) : t < 0.95 ? 0 : ss(0.95, 1.10, t);
-    return { y, spin: t > 0.62 && t < 0.92 ? (t - 0.62) * 3.0 : 0, vis: !(t >= 0.92 && t < 0.95), alpha, power: t < 0.3 ? 1 : t < 1.15 ? Math.max(0.04, 1 - ss(0.3, 0.7, t)) : ss(1.15, 1.7, t) }; };
   const gateOpen = () => { const r = S.reload; return r ? ss(0.35, 0.5, r.t) * (r.cancel ? 0 : 1 - ss(r.tClose, r.tClose + 0.15, r.t)) : 0; };
 
   // --- damage, death, the end
@@ -328,26 +467,25 @@ export function initFps(o) {
     if (S.title) { vm.visible = false; C.yaw = titleYaw + 0.07 * Math.sin(tN * 0.09); } // the slow look across the dawn steppe
     // --- apply to the camera + viewmodel (after demo.stepCamera)
     camera.rotation.x += S.kickP; camera.rotation.y += S.kickY;
-    const ads = C.aimT, re = reloadEnv(), f = S.since;
+    const ads = C.aimT, re = ENERGY ? 0 : reloadEnv(), f = S.since; // (re: the revolver's own reload tilt)
     if (vm.visible) {
-      const relDip = ENERGY && S.reload ? -0.025 * Math.sin(clamp(S.reload.t / 0.35) * Math.PI) - 0.02 * Math.sin(clamp((S.reload.t - 1.1) / 0.35) * Math.PI) : 0;
       const idleW = (1 - clamp((P.speed || 0) / 1.5)) * (1 - 0.75 * ads);
       const spdN = P.grounded ? clamp((P.speed || 0) / 6.0) * (1 - 0.45 * (P.crouch || 0)) : 0;
       const moveAmp = spdN * (P.sprint ? 1.45 : 1.0) * (1 - 0.75 * ads), sprAmp = P.sprint ? spdN * (1 - 0.75 * ads) : 0;
       const ph = P.phase || 0, dipS = 1 - 0.65 * ads;
-      vmHolder.position.y += (ENERGY ? 0.080 : -0.06) * re * (1 - 0.5 * ads) + relDip + Math.sin(tN * 1.6) * 0.0016 * idleW - Math.abs(Math.sin(ph)) * 0.004 * sprAmp + landY * dipS;
-      vmHolder.position.x += (ENERGY ? -0.045 : -0.03) * re + Math.sin(tN * 0.8) * 0.0011 * idleW;
-      vmHolder.position.z += (ENERGY ? -0.02 : 0.02) * re + Math.cos(2 * ph) * 0.0035 * moveAmp;
-      vmHolder.rotation.z += (ENERGY ? -0.20 : -0.75) * re * (1 - 0.4 * ads) + Math.sin(tN * 0.8) * 0.004 * idleW + Math.cos(ph) * 0.012 * sprAmp + landY * 0.5 * dipS;
-      vmHolder.rotation.x += (ENERGY ? -0.34 : 0.28) * re - S.kickP * 0.9 + Math.cos(tN * 1.6) * 0.0048 * idleW + Math.sin(2 * ph) * 0.009 * moveAmp + landY * 1.4 * dipS;
-      vmHolder.rotation.y += (ENERGY ? 0.16 : 0.22) * re;
+      vmHolder.position.y += -0.06 * re * (1 - 0.5 * ads) + Math.sin(tN * 1.6) * 0.0016 * idleW - Math.abs(Math.sin(ph)) * 0.004 * sprAmp + landY * dipS;
+      vmHolder.position.x += -0.03 * re + Math.sin(tN * 0.8) * 0.0011 * idleW;
+      vmHolder.position.z += 0.02 * re + Math.cos(2 * ph) * 0.0035 * moveAmp;
+      vmHolder.rotation.z += -0.75 * re * (1 - 0.4 * ads) + Math.sin(tN * 0.8) * 0.004 * idleW + Math.cos(ph) * 0.012 * sprAmp + landY * 0.5 * dipS;
+      vmHolder.rotation.x += 0.28 * re - S.kickP * 0.9 + Math.cos(tN * 1.6) * 0.0048 * idleW + Math.sin(2 * ph) * 0.009 * moveAmp + landY * 1.4 * dipS;
+      vmHolder.rotation.y += 0.22 * re;
       if (f < 0.35) vmHolder.rotation.x -= 0.03 * Math.sin(clamp((f - 0.12) / 0.2) * Math.PI);
       if (ENERGY) {
         setNode('trigger', PROF.triggerPull * (f < 0.04 ? f / 0.04 : 1 - ss(0.08, 0.3, f)));
-        S.pulse = Math.max(0, (S.pulse || 0) - dt * 9); const cp = cellPhase();
-        const cn = N.cell; if (cn) { cn.n.visible = cp.vis; const d = PROF.axes.cellDir, k = PROF.cellTravel * cp.y; cn.n.position.set(cn.pos.x + d[0] * k, cn.pos.y + d[1] * k, cn.pos.z + d[2] * k); cn.n.rotation.set(cn.rest.x + cp.spin * 0.35, cn.rest.y, cn.rest.z + cp.spin * 0.2); if (cn.mats) for (const m of cn.mats) { m.opacity = cp.alpha; m.transparent = cp.alpha < 0.999; } }
-        emis('muzzle', (0.55 + 2.2 * S.pulse) * (0.1 + 0.9 * cp.power)); if (N.muzzle) N.muzzle.n.rotation.z = N.muzzle.rest.z + tNow() * 2.2 + S.shots * 0.9;
-        emis('strips', (0.85 + 0.1 * Math.sin(tNow() * 3)) * cp.power * (0.45 + 0.55 * ammo() / PROF.mag) + 0.9 * S.pulse * cp.power);
+        S.pulse = Math.max(0, (S.pulse || 0) - dt * 9);
+        const rl = reloadPose(), power = rl ? rl.power : 1, flash = rl ? rl.flash : 0, amt = rl && rl.fill < 1 ? 1 : 0.45 + 0.55 * ammo() / PROF.mag;
+        emis('muzzle', (0.55 + 2.2 * S.pulse) * (0.1 + 0.9 * power) * (rl && rl.fill < 0.88 ? 0.1 : 1) + (rl && rl.fill > 0.88 && rl.fill < 1 ? 3 : 0) + 2.5 * flash); if (N.muzzle) N.muzzle.n.rotation.z = N.muzzle.rest.z + tNow() * 2.2 + S.shots * 0.9;
+        emis('strips', (0.85 + 0.1 * Math.sin(tNow() * 3)) * power * amt + 0.9 * S.pulse * power + 3.2 * flash);
         vmHolder.position.x += PROF.offset[0] + PROF.adsOffset[0] * ads;
         vmHolder.position.y += PROF.offset[1] + PROF.adsOffset[1] * ads;
         vmHolder.position.z += PROF.offset[2] + PROF.adsOffset[2] * ads;
@@ -374,7 +512,13 @@ export function initFps(o) {
         const hd = 0.9, hamm = f < 0.05 ? -hd * (1 - f / 0.05) : f < 0.15 ? 0 : f < 0.32 ? -hd * ss(0.15, 0.32, f) : -hd; setNode('hammer', S.reload && gateOpen() > 0.5 ? -hd : hamm);
         setNode('trigger', PROF.triggerPull * (f < 0.04 ? f / 0.04 : 1 - ss(0.08, 0.25, f))); setNode('cylinder', S.cylRot); setNode('gate', PROF.gateOpen * gateOpen());
       }
-      arms?.update(dt, { S, P, C, ads, cooldown: CFG.tonicCooldown, cell: N.cell, trigger: N.trigger ? (N.trigger.n.rotation.x - N.trigger.rest.x) / PROF.triggerPull : 0 });
+      const rl = ENERGY ? reloadPose() : null;
+      let adsNow = ads;
+      if (rl && ads > 0 && VM_POSE.revolver?.ads) { const P1 = VM_POSE.revolver, a = ads * rl.unaim; adsNow = ads - a;
+        vmHolder.position.x += (P1.hip[0] - P1.ads[0]) * a; vmHolder.position.y += (P1.hip[1] - P1.ads[1]) * a; vmHolder.position.z += (P1.hip[2] - P1.ads[2]) * a;
+        vmHolder.rotation.x += P1.hipRot[0] * a; vmHolder.rotation.y += P1.hipRot[1] * a; vmHolder.rotation.z += P1.hipRot[2] * a; }
+      if (ENERGY) applyReload(rl, adsNow);
+      arms?.update(dt, { unmove: rl ? unmove : null, rl, cellDir: PROF.axes.cellDir, S, P, C, ads: adsNow, cooldown: CFG.tonicCooldown, cell: N.cell, trigger: N.trigger ? (N.trigger.n.rotation.x - N.trigger.rest.x) / PROF.triggerPull : 0 });
       muzzleWorld(_mw); fx.setFlashLightPos(_mw);
     }
     hud.setHp(state.player.hp); hud.setTonic(S.tonic, CFG.tonicCooldown, state.player.hp, quest?.tonics);
@@ -398,11 +542,13 @@ export function initFps(o) {
     const stepCamera0 = () => step(1 / 60);
     const place = (kind, d, side = 0, opts = {}) => { const m = toLive(kind, -Math.sin(C.yaw) * d + Math.cos(C.yaw) * side, -Math.cos(C.yaw) * d - Math.sin(C.yaw) * side, { state: 'approach', persistent: true, ...opts }); return m; };
     const aimAt = (m, y) => { const dx = m.pos.x - P.x, dz = m.pos.z - P.z, hy = P.y + 1.62; C.yaw = Math.atan2(-dx, -dz); C.pitch = Math.atan2(m.pos.y + y - hy, Math.hypot(dx, dz)); };
-    if (name === 'hip' || name === 'hud' || name === 'flash' || name === 'ads' || name === 'reload') {
+    if (name === 'rlcheck') { // the reload against every interrupt (reload-check.js)
+      rlCheck({ S, C, P, step, fire, reload, tonic, reset, resume, pause, die, setAim: o.setAim, state, vm, vmCam, camera, root: wRoot, cfg: CFG, mag: PROF.mag, energy: ENERGY });
+    } else if (name === 'hip' || name === 'hud' || name === 'flash' || name === 'ads' || name === 'reload') {
       place('hollow_saint', 13, 3); place('hollow_saint', 22, -6); run(1.2);
       if (name === 'ads') { o.setAim(true); run(0.8); }
       if (name === 'flash') { run(0.3); fire(); run(0.022); }
-      if (name === 'reload') { for (let i = 0; i < 3; i++) { fire(); run(0.4); } reload(); run(ENERGY ? 0.58 : 1.55); }
+      if (name === 'reload') { for (let i = 0; i < 3; i++) { fire(); run(0.4); } if (ENERGY && dbgK === null) S.loaded.fill(false); reload(); run(ENERGY ? 0.58 : 1.55); }
     } else if (name === 'chip' || name === 'shat1' || name === 'shat2' || name === 'saintshatter') {
       const m = place('hollow_saint', 7, 0); run(0.6); aimAt(m, 1.0); run(0.4);
       const shots = name === 'chip' ? 1 : 4, maxShots = name === 'saintshatter' ? 6 : shots;
@@ -446,7 +592,7 @@ export function initFps(o) {
     vmS.swayX = vmS.swayY = vmS.swayVX = vmS.swayVY = 0; vmS.pyaw = C.yaw; vmS.ppitch = C.pitch; landY = landV = minAirVy = 0; wasGrounded = true; state.player.hp = Math.min(CFG.hp, state.player.hp > 1e5 ? CFG.hp : state.player.hp);
     update(0); pause(true);
   }
-  function reset() { S.tonic = 0; S.autoReload = 0; landY = landV = minAirVy = 0; wasGrounded = true;
+  function reset() { fade = null; S.tonicSilent = false; S.tonic = 0; S.autoReload = 0; landY = landV = minAirVy = 0; wasGrounded = true;
     EN?.reset(); fx.reset(); S.hitStop = 0; S.kickP = S.kickV = S.kickY = 0; S.smokeT = 0;
     S.loaded.fill(true); S.cur = 0; S.cd = 0; S.since = 9; S.reload = null;
     S.dead = false; S.ended = false; S.noHurt = 0; S.kills = 0; S.shots = 0;
@@ -478,7 +624,7 @@ export function initFps(o) {
     if ((S.tonic || 0) > 0) return;
     if (quest?.active && !quest.canTonic()) { hud.toast('No tonic left. The camp has more.', 2); return; }
     if (state.player.hp >= CFG.hp) { hud.toast('Vigour already full', 1.2); return; }
-    state.player.hp = Math.min(CFG.hp, state.player.hp + CFG.tonicHeal); S.tonic = CFG.tonicCooldown; if (quest?.active) quest.useTonic();
+    state.player.hp = Math.min(CFG.hp, state.player.hp + CFG.tonicHeal); S.tonic = CFG.tonicCooldown; S.tonicSilent = !!S.reload; // mid-reload: heal, but the left hand is busy if (quest?.active) quest.useTonic();
     hud.heal?.(); snd.tonic?.();
   }
   // --- quest (src/fps/quest.js). Plain ?shot / ?view / ?cam captures of the showcase keep their own pose and hour: the quest stays off there.
