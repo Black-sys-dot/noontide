@@ -31,7 +31,7 @@ bpy.context.view_layer.update()
 gun_objs = [o for o in bpy.data.objects if o.type == 'MESH' and not o.name.startswith('charm')]
 CELL_AT = next(o for o in bpy.data.objects if o.name == 'cell').matrix_world.translation.copy()
 
-FDIR = {'grip': (-0.215, 0.950, 0.225), 'gripaim': (-0.135, 0.968, 0.21), 'spin': (-0.215, 0.950, 0.225),
+FDIR = {'grip': (-0.215, 0.950, 0.225), 'gripaim': (-0.207, 0.976, 0.063), 'spin': (-0.215, 0.950, 0.225),
         'support': (0.410, 0.890, 0.200), 'cellhold': (0.55, 0.74, 0.38), 'cellpalm': (0.70, 0.62, 0.36), 'bottle': None, 'relaxed': None}
 REST = {'R': 'grip', 'L': 'support'}
 
@@ -233,6 +233,16 @@ att = ob.data.attributes.new('restp', 'FLOAT_VECTOR', 'POINT')
 att.data.foreach_set('vector', np.array(restp, np.float32).ravel())
 ob.shape_key_add(name='Basis', from_mix=False)
 ob.shape_key_add(name='aim', from_mix=False)    # arms.js drives it with the aim blend; the hold is the same at the hip and aiming
+# the flesh is pressed differently in the aim hold (its own seat): rest offsets on the 'aim' shape key, which arms.js drives
+_at = 0
+for _n, _s in enumerate('RL'):
+    _h = hands[_s]; _new, _old = _s + 'A', _s
+    if _new in CONF.files:
+        _D = (CONF[_new] - CONF[_old]) @ _h.mir @ _h.R0.T
+        _kb = ob.data.shape_keys.key_blocks['aim']
+        for _i in range(len(_D)): _kb.data[_at + _i].co += V(_D[_i].tolist())
+        print('CHECK aim morph', _s, 'largest %.1f mm' % (np.linalg.norm(_D, axis=1).max() * 1000))
+    _at += len(parts[_n].v)
 print('TRIS', ob.name, sum(len(p.vertices) - 2 for p in ob.data.polygons))
 
 
@@ -312,8 +322,8 @@ def action(name, side, pose, fdir, curl=0.0):
 
 action('grip', 'R', 'grip', FDIR['grip'])
 action('squeeze', 'R', 'grip', FDIR['grip'], curl=5.7)
-action('gripaim', 'R', 'grip', FDIR['gripaim'])
-action('squeezeaim', 'R', 'grip', FDIR['gripaim'], curl=5.7)
+action('gripaim', 'R', 'gripaim', FDIR['gripaim'])
+action('squeezeaim', 'R', 'gripaim', FDIR['gripaim'], curl=5.7)
 action('spin', 'R', 'spin', FDIR['spin'])
 action('support', 'L', 'support', FDIR['support'])
 action('relaxed', 'L', 'relaxed', None)
