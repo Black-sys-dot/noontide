@@ -27,19 +27,20 @@ export function createSound(mute, offline = null) {
     const gn = ac.createGain(); gn.gain.setValueAtTime(0.0008, t0); gn.gain.exponentialRampToValueAtTime(g, t0 + rise); gn.gain.exponentialRampToValueAtTime(0.0008, t0 + rise + fall); o.connect(gn); gn.connect(dest); o.start(t0); o.stop(t0 + rise + fall + 0.05);
   };
   // --- the Arcflare reload, one cue per beat, on its own bus so an interrupt can cut it off
+  // (k = how much slower than its base tempo this part plays: the long sounds stretch with it)
   const CUES = {
     eject(t, b) { tick(t, 900, 0.4); noise(t, 0.025, 2200, 1100, 0.3, 'bandpass', 4, b); tone(t, 0.1, 240, 70, 0.34, 'triangle', b); noise(t, 0.09, 500, 3200, 0.2, 'bandpass', 1.4, b); noise(t + 0.03, 0.3, 7000, 2500, 0.14, 'highpass', 0.7, b); tone(t, 0.26, 1500, 320, 0.05, 'sawtooth', b); },
     toss(t, b) { swell(t, 0.004, 0.42, 3140, 3120, 0.11, 'sine', b); swell(t, 0.004, 0.3, 4710, 4690, 0.05, 'sine', b); noise(t, 0.012, 8000, 6000, 0.16, 'highpass', 0.7, b); },
-    whoosh(t, b) { noise(t, 0.11, 320, 1500, 0.24, 'bandpass', 1.8, b); noise(t + 0.09, 0.14, 1500, 420, 0.2, 'bandpass', 1.8, b); },
-    whoosh2(t, b) { noise(t, 0.11, 460, 2300, 0.24, 'bandpass', 1.8, b); noise(t + 0.09, 0.14, 2300, 600, 0.2, 'bandpass', 1.8, b); },
-    hang(t, b) { swell(t, 0.05, 0.19, 78, 52, 0.26, 'sine', b); swell(t, 0.06, 0.16, 157, 120, 0.05, 'triangle', b);
-      for (let i = 0; i < 11; i++) { const at = t + 0.012 + i * 0.019 + 0.008 * Math.sin(i * 7.3); noise(at, 0.009, 5200 + 2600 * Math.sin(i * 3.1), 2400, 0.17, 'bandpass', 2.5, b); } },
+    whoosh(t, b, k = 1) { noise(t, 0.11 * k, 320, 1500, 0.24, 'bandpass', 1.8, b); noise(t + 0.09 * k, 0.14 * k, 1500, 420, 0.2, 'bandpass', 1.8, b); },
+    whoosh2(t, b, k = 1) { noise(t, 0.11 * k, 460, 2300, 0.24, 'bandpass', 1.8, b); noise(t + 0.09 * k, 0.14 * k, 2300, 600, 0.2, 'bandpass', 1.8, b); },
+    hang(t, b, k = 1) { swell(t, 0.05 * k, 0.19 * k, 78, 52, 0.26, 'sine', b); swell(t, 0.06 * k, 0.16 * k, 157, 120, 0.05, 'triangle', b);
+      for (let i = 0; i < Math.min(24, Math.round(11 * k)); i++) { const at = t + 0.012 + i * 0.019 + 0.008 * Math.sin(i * 7.3); noise(at, 0.009, 5200 + 2600 * Math.sin(i * 3.1), 2400, 0.17, 'bandpass', 2.5, b); } },
     catch(t, b) { noise(t, 0.05, 2600, 700, 0.55, 'bandpass', 0.9, b); noise(t, 0.012, 7000, 5000, 0.3, 'highpass', 0.7, b); tone(t, 0.07, 190, 90, 0.4, 'triangle', b); tick(t + 0.004, 2100, 0.2); },
     slam(t, b) { tone(t, 0.22, 110, 34, 0.62, 'sine', b); tone(t, 0.12, 220, 60, 0.2, 'triangle', b); noise(t, 0.08, 4200, 800, 0.34, 'bandpass', 1.2, b); swell(t, 0.002, 0.3, 1180, 1130, 0.07, 'square', b); swell(t, 0.002, 0.36, 1733, 1690, 0.05, 'triangle', b); tone(t, 0.16, 2400, 200, 0.14, 'sawtooth', b); noise(t + 0.02, 0.3, 1500, 120, 0.16, 'lowpass', 0.7, b); },
-    power(t, b) { swell(t, 0.3, 0.07, 220, 1760, 0.13, 'sawtooth', b); swell(t, 0.31, 0.06, 331, 2640, 0.06, 'triangle', b); swell(t + 0.04, 0.27, 0.07, 110, 440, 0.1, 'square', b);
-      for (let i = 0; i < 9; i++) noise(t + 0.05 + 0.34 * Math.sqrt(i / 9), 0.008, 6000, 3000, 0.07 + 0.012 * i, 'bandpass', 2.5, b); },
+    power(t, b, k = 1) { swell(t, 0.3 * k, 0.07, 220, 1760, 0.13, 'sawtooth', b); swell(t, 0.31 * k, 0.06, 331, 2640, 0.06, 'triangle', b); swell(t + 0.04, 0.27 * k, 0.07, 110, 440, 0.1, 'square', b);
+      for (let i = 0; i < 9; i++) noise(t + 0.05 + 0.34 * k * Math.sqrt(i / 9), 0.008, 6000, 3000, 0.07 + 0.012 * i, 'bandpass', 2.5, b); },
     cat(t, b) { swell(t, 0.012, 0.075, 1320, 1760, 0.16, 'triangle', b); swell(t + 0.11, 0.015, 0.17, 2093, 1568, 0.17, 'triangle', b); swell(t + 0.11, 0.015, 0.12, 4186, 3136, 0.035, 'sine', b); },
-    spin(t, b) { for (let i = 0; i < 9; i++) { const at = t + 0.36 * (i / 9) ** 0.85; noise(at, 0.042, 700 + 190 * i, 420 + 110 * i, 0.13, 'bandpass', 3, b); } swell(t, 0.18, 0.2, 300, 640, 0.035, 'sine', b); },
+    spin(t, b, k = 1) { for (let i = 0; i < 9; i++) { const at = t + 0.36 * k * (i / 9) ** 0.85; noise(at, 0.042, 700 + 190 * i, 420 + 110 * i, 0.13, 'bandpass', 3, b); } swell(t, 0.18 * k, 0.2 * k, 300, 640, 0.035, 'sine', b); },
     lock(t, b) { tick(t, 3100, 0.26); noise(t, 0.018, 3600, 2200, 0.26, 'bandpass', 4, b); tone(t, 0.05, 520, 300, 0.12, 'triangle', b); },
   };
   const api = {
@@ -50,10 +51,10 @@ export function createSound(mute, offline = null) {
     reloadLive: () => live, // a reload cue has sounded and was not stopped (checks)
     reloadStop(at) { live = false; if (!bus || !ac) return; const b = bus; bus = null; b.gain.setTargetAtTime(0, at ?? ac.currentTime, 0.015); if (at) return; // (offline: stays connected for the render)
       setTimeout(() => b.disconnect(), 250); },
-    reload(name) {
+    reload(name, k = 1) {
       const cue = CUES[name]; if (cue) live = true; if (!cue || !ensure()) return;
       if (!bus) { bus = ac.createGain(); bus.connect(master); }
-      const t = ac.currentTime + shift, m = master; master = bus; try { cue(t, bus); } finally { master = m; } // tick() writes to the bus too
+      const t = ac.currentTime + shift, m = master; master = bus; try { cue(t, bus, k); } finally { master = m; } // tick() writes to the bus too
     },
     unlock: ensure, setVolume(v) { vol = v; if (master) master.gain.value = v; }, get volume() { return vol; },
     zap() { if (!ensure()) return; const t = ac.currentTime; tone(t, 0.22, 2400, 220, 0.4, 'sawtooth'); tone(t, 0.3, 900, 120, 0.35, 'square'); tone(t, 0.25, 110, 40, 0.8); noise(t, 0.18, 9000, 1500, 0.5, 'highpass'); noise(t + 0.05, 0.8, 2500, 200, 0.18, 'lowpass'); },

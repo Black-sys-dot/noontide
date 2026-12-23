@@ -477,11 +477,11 @@ if (uFill < 0.999) { float at = vGunP.y < -0.01 ? 0.04 : vGunP.z > 0.04 ? 0.2 : 
   }
   function stepReload(dt) {
     if (fade && (fade.age += dt) >= RL.FADE) fade = null;
-    const r = S.reload; if (!r) return; const t0 = r.t; r.t += dt * (S.perk?.reload ?? 1);
+    const r = S.reload; if (!r) return; const t0 = r.t; r.t += dt * (S.perk?.reload ?? 1) * (r.kind === 'cell' ? RL.paceAt(r.variant, r.t) : 1);
     if (r.kind === 'cell') {
       if (dbgR >= 0) r.t = Math.min(dbgR, r.end);
       for (const e of RL.eventsIn(r.variant, t0, r.t)) {
-        snd.reload(e);
+        snd.reload(e, RL.stretch(r.variant, r.t) / (S.perk?.reload ?? 1));
         if (e === 'eject') { r.ejected = true; S.loaded.fill(false); hud.setAmmo(0, 0); }
         else if (e === 'slam') { r.opened = true; S.loaded.fill(true); hud.setAmmo(ammo(), 0); slamDust(); }
       }
@@ -718,11 +718,11 @@ if (uFill < 0.999) { float at = vGunP.y < -0.01 ? 0.04 : vGunP.z > 0.04 ? 0.2 : 
   async function renderSound(variant, seconds, stopAt) {
     const ctx = new OfflineAudioContext(1, Math.ceil(48000 * seconds), 48000), s = createSound(false, ctx);
     if (variant === 'shot') s.shot();
-    else for (const [e, t] of RL.events(variant)) { s.at(t); s.reload(e); }
+    else for (const [e, t] of RL.events(variant)) { s.at(RL.realTime(variant, t)); s.reload(e, RL.stretch(variant, t)); }
     if (stopAt) s.reloadStop(stopAt); // interrupt check: the same fade, scheduled
     return (await ctx.startRendering()).getChannelData(0);
   }
-  const api = { renderSound, camera, gl: renderer.getContext(), ready, vmFull: (on) => { vmFullNow = on || VMFULL; vmW = vmH = 0; }, S, fire, reload, tonic, reset, update, capture, drawViewmodel, hud, fx, snd, quest, interact: () => quest.interact(), nodes: N, muzzle, get paused() { return S.paused; } };
+  const api = { renderSound, reloadSeconds: (v) => RL.realTime(v, RL.VARIANTS[v].dur), camera, gl: renderer.getContext(), ready, vmFull: (on) => { vmFullNow = on || VMFULL; vmW = vmH = 0; }, S, fire, reload, tonic, reset, update, capture, drawViewmodel, hud, fx, snd, quest, interact: () => quest.interact(), nodes: N, muzzle, get paused() { return S.paused; } };
   if (Q.has('perf')) Promise.all([enReady, arcReady]).then(() => EN?.ready).then(() => createPerf({ api, quest, EN, getLive, fx, Q, start: () => {
     // a live (not frozen) quest scene: the Yellow Sign reading, in wheat, monsters and small enemies active
     quest.begin(); quest.jump('sign'); quest.place(quest.SIGN.x + 3.5, quest.SIGN.z + 1, quest.SIGN, -0.1); S.cap = false; S.started = true; resume(); state.player.hp = 1e6;

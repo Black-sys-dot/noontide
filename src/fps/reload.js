@@ -53,7 +53,8 @@ const warped = (V, t, t0, t1) => clamp((t - t0 - V.hang[2] * dwell(t, V.hang[0],
 
 export const VARIANTS = {
   full: {
-    dur: 2.2,
+    dur: 2.2, // pose seconds; `pace` = playback speed along them: the throw and the cat play slower, the hits nearly full speed (about 2.9 s in all)
+    pace: [[0, 0.9], [0.30, 0.9], [0.42, 0.62], [0.86, 0.62], [0.94, 0.9], [1.24, 0.9], [1.32, 0.6], [1.58, 0.6], [1.66, 0.8], [2.2, 0.85]],
     // the right hand (and the gun while held): pose time (the freeze comes on top), then POSE_KEYS
     hand: [
       [0.00, 0, 0, 0, 0, 0, 0, 0, 0],
@@ -105,7 +106,8 @@ export const VARIANTS = {
     elbow: [[0, 0], [0.17, 0], [0.36, -0.12], [0.62, -0.10], [0.86, -0.45], [0.95, -0.85], [1.02, -0.72], [1.09, -0.10], [1.17, 0.62], [1.33, 0.55], [1.46, -0.25], [1.62, -0.45], [1.80, -0.10], [2.0, 0], [2.2, 0]],
   },
   short: {
-    dur: 1.2,
+    dur: 1.2, // about 1.5 s played
+    pace: [[0, 0.9], [0.30, 0.85], [0.38, 0.62], [0.60, 0.62], [0.66, 0.9], [0.80, 0.85], [1.2, 0.8]],
     hand: [
       [0.00, 0, 0, 0, 0, 0, 0, 0, 0],
       [0.07, 0.004, -0.022, 0.004, -0.15, -0.04, 0.10, 0, 0],
@@ -193,6 +195,16 @@ export function cellAt(variant, t, well, dir, out = [0, 0, 0]) {
   for (let i = 0; i < 3; i++) out[i] += (well[i] + dir[i] * PROTR * (1 - k) - out[i]) * k;
   return out;
 }
+
+/** playback speed at pose time t: the caller advances the reload by dt * paceAt() */
+export function paceAt(variant, t) {
+  const K = VARIANTS[variant].pace; let i = 0; while (i < K.length - 2 && t > K[i + 1][0]) i++;
+  const a = K[i], b = K[i + 1]; return a[1] + (b[1] - a[1]) * clamp((t - a[0]) / (b[0] - a[0]));
+}
+/** real seconds from the start until pose time t */
+export function realTime(variant, t) { const n = Math.max(1, Math.ceil(t / 0.002)), h = t / n; let s = 0; for (let i = 0; i < n; i++) s += h / paceAt(variant, (i + 0.5) * h); return s; }
+/** how much longer than its pose time the stretch after t lasts (the long sounds follow it) */
+export const stretch = (variant, t) => (realTime(variant, t + 0.3) - realTime(variant, t)) / 0.3;
 
 /** sound and gameplay cues: [name, time] */
 export function events(variant) {

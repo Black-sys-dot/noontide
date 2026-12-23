@@ -1,6 +1,6 @@
 /** node src/fps/reload.test.mjs — the reload timeline: speed limits, rest at both ends, release / catch, the cell's hand-overs, the cues. */
 import assert from 'node:assert/strict';
-import { VARIANTS, POSE_KEYS, sample, faded, neutral, events, eventsIn, cellAt, pullAt, PROTR, HOLD, FIRE_FROM, FADE } from './reload.js';
+import { VARIANTS, POSE_KEYS, sample, faded, neutral, events, eventsIn, cellAt, pullAt, PROTR, HOLD, FIRE_FROM, FADE, paceAt, realTime as RT } from './reload.js';
 
 const DT = 1 / 240, TURN = 2 * Math.PI, WELL = { full: [0.183, -0.103, -0.612], short: [0.085, -0.15, -0.62] }, dir = [-0.45, -0.88, 0.13]; // the well at the slam, as the game has it
 const dist = (a, b) => Math.hypot(...a.map((v, i) => v - b[i]));
@@ -102,6 +102,12 @@ for (const [name, V] of Object.entries(VARIANTS)) {
   }
   // a frozen moment can be sampled into a reused object and gives the same answer
   const reuse = neutral(); sample(name, 0.7, reuse); sample(name, 0.3, reuse); assert.deepEqual(reuse, sample(name, 0.3));
+}
+for (const [name, lo, hi] of [['full', 2.75, 3.1], ['short', 1.4, 1.65]]) { // the played length, and the same length when stepped at 60 and 30 frames a second
+  const D = VARIANTS[name].dur, T = RT(name, D); assert.ok(T > lo && T < hi, `${name} plays ${T.toFixed(2)} s`);
+  for (const fps of [60, 30]) { let t = 0, n = 0; while (t < D) { t += paceAt(name, t) / fps; n++; } assert.ok(Math.abs(n / fps - T) < 0.06, `${name} at ${fps} fps: ${(n / fps).toFixed(2)} s`); }
+  let last = -1; for (let t = 0; t <= D; t += 0.01) { const r = RT(name, t); assert.ok(r > last); last = r; }
+  console.log(`${name}: ${T.toFixed(2)} s played, slam at ${RT(name, VARIANTS[name].slam).toFixed(2)}, trigger from ${RT(name, D * FIRE_FROM).toFixed(2)}`);
 }
 assert.equal(VARIANTS.full.dur, 2.2); assert.equal(VARIANTS.short.dur, 1.2);
 for (const V of Object.values(VARIANTS)) assert.ok(Math.abs(V.hand.at(-1)[0] + HOLD - V.dur) < 1e-9, 'the hand is home exactly at the end');
