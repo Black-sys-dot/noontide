@@ -19,3 +19,8 @@ tools/agy/*.pid
 # regenerable tool output
 tools/*/_out/
 tools/player/ref_gun.glb
+
+# jester boss: model, textures and build scripts derived from a reference picture, local only
+public/assets/fool/
+tools/fool/*.py
+tools/fool/ref/
