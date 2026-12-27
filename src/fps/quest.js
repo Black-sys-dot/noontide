@@ -60,7 +60,7 @@ export function createQuest(o) {
   let cover = null, sim = null;
   const Qs = { active: false, day: 1, stage: 'journal', t: 0, st: 0, hour: CHAPTERS.journal.hour, tonics: 3, reading: null, shade: false, shadeT: 0, hold: 0, sign: 0, ridge: 0, fallback: false, spT: 6, spN: 0, lastGrab: -9, kingT: 0, endT: -1, fadeT: -1, fadeMid: null, shift: 0, noon: {}, nwDone: false, cp: null, stats: freshStats(), base: freshStats(), survey: [], spots: [], notes: [], stocked: new Set(), surveyT: 0, surveyId: null, taught: false, capT: 0,
     persist: !Q.has('perf') && !Q.has('fpsdbg') && !Q.has('fpscap'), log: [] };
-  NOONWIFE.standoffSec = 1e9; NOONWIFE.loseSec = 1e9; NOONWIFE.lurchWheat = 5.4; NOONWIFE.lurchBare = 4.4; NOONWIFE.windupSec = 0.8; NOONWIFE.attackCd = 2.2;
+  NOONWIFE.standoffSec = 1e9; NOONWIFE.loseSec = 1e9; NOONWIFE.windupSec = 0.8; NOONWIFE.attackCd = 2.2;
   SAINT.windupSec = 0.7; SAINT.minW = -1; KING_CFG.holdByTier[0] = 2.8; // minW: the sun being up is enough (shade and night are handled here)
   const perks = () => perksFor(surveyPct(Qs.survey));
   const applyPerks = () => { const p = perks(); S.perk = p; cfg.tonicHeal = p.heal; };

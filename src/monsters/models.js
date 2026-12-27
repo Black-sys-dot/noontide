@@ -3,6 +3,7 @@ import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js
 import { buildNoonwife, buildSaint, buildGlarekin, buildKing, buildShadow, buildStag, animateStatic, glowTex } from './proc.js';
 import { patchCloth, setClothTime, makeGlarekinShell, makeGlarekinCore } from './shaders.js';
 import { clamp } from './util.js';
+import { createWifeRig } from './wifeRig.js'; // NOONWIFE-V2
 
 /**
  * Model service: loads public/assets/<id>/<id>_lod{0,1,2}.glb when present (via ctx.assets), else returns eerie procedural rigs.
@@ -230,6 +231,7 @@ function wrapReal(kind, templates, height) {
 
 export function createModels(ctx) {
   const real = new Map(); const pool = new Map();
+  let wife = null; // NOONWIFE-V2
   const sizes = { noonwife: 3.2, hollow_saint: 2.6, glarekin: 1.1, king_in_yellow: 4 };
   const api = {
     real,
@@ -237,6 +239,10 @@ export function createModels(ctx) {
     async preload(kinds = Object.keys(ASSET_IDS)) {
       for (const kind of kinds) {
         const id = ASSET_IDS[kind]; if (!id || !ctx.assets?.load) continue;
+        // NOONWIFE-V2: her rigged model (wifeRig.js); the old static one only if it is missing
+        if (kind === 'noonwife') {
+          try { const g = await ctx.assets.load('noonwife_v2', { lod: 0 }); if (!g.userData.placeholder) { const c = cloneSkinned(g); c.userData.animations = g.userData.animations; createWifeRig(c).dispose(); wife = g; continue; } } catch (e) { console.warn('[models] noonwife_v2', e); }
+        }
         try {
           const g0 = await ctx.assets.load(id, { lod: 0 }); if (g0.userData.placeholder) continue;
           const tpls = [g0];
@@ -252,7 +258,8 @@ export function createModels(ctx) {
       const list = pool.get(key);
       let rig = list?.pop();
       if (!rig) {
-        if (real.has(kind)) rig = wrapReal(kind, real.get(kind), sizes[kind]);
+        if (kind === 'noonwife' && wife) { const g = cloneSkinned(wife); g.userData.animations = wife.userData.animations; rig = createWifeRig(g); } // NOONWIFE-V2
+        else if (real.has(kind)) rig = wrapReal(kind, real.get(kind), sizes[kind]);
         else { const b = BUILDERS[kind]; if (!b) throw new Error('no model for ' + kind); rig = b(opts); }
         rig.poolKey = key;
       }

@@ -87,24 +87,49 @@ step(6); ok(!mon.all.includes(nw) && state.inventory.silver === 18, 'she dissolv
 ok(state.flags.noonwifeTruce > 12 + 0.9, 'one hour truce set');
 ok(ev(EV.MONSTER_VANISHED, (p) => p.kind === 'noonwife' && p.reason === 'answered').length === 1, 'vanished event (answered)');
 
-// ---- Noonwife: watched stillness vs unseen fast lurch + head/veil tracking
-clear(); state.player.hp = 100; place(0, 700); face(0, -1); // looking directly north at her
-const nwWatch = mon.spawn('noonwife', new THREE.Vector3(0, 0, 680), { state: 'hunt' });
-step(0.1);
-const watchP0 = nwWatch.pos.clone();
-step(1.0);
-ok(nwWatch.still === true && nwWatch.pos.distanceTo(watchP0) < 0.01, 'noonwife freezes in stillness when looked at during hunt');
-// Head/veil slowly tracks player even when still
-const hy0 = nwWatch.headYaw;
-nwWatch.yaw += 0.6; // twist body away slightly so head must track back toward player
-step(0.5);
-ok(Math.abs(nwWatch.headYaw - hy0) > 0.05, 'noonwife head/veil slowly tracks player');
-// Look away -> fast unnatural lurch
-face(0, 1); // face south (away from her)
-events.length = 0;
-step(0.5);
-ok(nwWatch.lurching === true && nwWatch.pos.distanceTo(watchP0) > 3.5, 'noonwife performs fast unnatural lurch when unseen (moved ' + nwWatch.pos.distanceTo(watchP0).toFixed(1) + ' m in 0.5 s)');
-ok(ev(EV.MONSTER_SOUND, (p) => p.kind === 'noonwife' && p.sound === 'lurch').length >= 1, 'noonwife emits lurch sound cue');
+// ---- Noonwife: watched she keeps coming at a stalk, unseen she builds up to the run; head/veil tracking
+const huntSpeeds = () => {
+  const out = [];
+  clear(); state.player.hp = 100; place(0, 700); face(0, -1); // looking directly north at her
+  const w = mon.spawn('noonwife', new THREE.Vector3(0, 0, 640), { state: 'hunt' });
+  step(1.0); let p = w.pos.clone(); step(1.0); out.push(w.pos.distanceTo(p));
+  ok(w.still === false && out[0] > 0.9 && out[0] < 1.4, 'watched: she never stops, stalk speed (' + out[0].toFixed(2) + ' m/s)');
+  const hy0 = w.headYaw; w.yaw += 0.6; step(0.1); ok(Math.abs(w.headYaw - hy0) > 0.03, 'noonwife head/veil slowly tracks player');
+  face(0, 1); events.length = 0; // look away
+  const s0 = w.speed; step(0.3);
+  ok(w.lurching === true && w.speed > s0 && w.speed < 3.2, 'unwatched: speed builds up, no jump (' + w.speed.toFixed(2) + ' m/s after 0.3 s)');
+  step(1.7); p = w.pos.clone(); step(1.0); out.push(w.pos.distanceTo(p));
+  ok(out[1] > 3.6 && out[1] < 4.8, 'unwatched: hunt speed (' + out[1].toFixed(2) + ' m/s)');
+  ok(ev(EV.MONSTER_SOUND, (e) => e.kind === 'noonwife' && e.sound === 'lurch').length >= 1, 'noonwife emits lurch sound cue');
+  face(0, -1); step(1.0); ok(w.speed < 1.4, 'looked at again: back to the stalk (' + w.speed.toFixed(2) + ' m/s)');
+  return w;
+};
+const wHunt = huntSpeeds();
+// stagger holds her and plays its own clip
+wHunt.fpsStagger = 2; wHunt.fpsT = 0; const held = wHunt.pos.clone(), wasAt = wHunt.distTo(0, 700); step(1.0);
+ok(Math.abs(wHunt.pos.distanceTo(held) - 1.5) < 0.05 && wHunt.distTo(0, 700) > wasAt + 1.4 && wHunt._ctl.mode === 'stagger', 'staggered: knocked 1.5 m back in two steps (' + wHunt.pos.distanceTo(held).toFixed(2) + ' m)');
+step(0.5); ok(Math.abs(wHunt.pos.distanceTo(held) - 1.5) < 0.05, 'and no further');
+wHunt.fpsStagger = 0;
+
+// ---- she keeps her distance: never nearer than 3 m
+{
+  clear(); state.player.hp = 100; place(0, 700); face(0, 1);
+  const a = mon.spawn('noonwife', new THREE.Vector3(0, 0, 690), { state: 'hunt' });
+  let near = 99; for (let i = 0; i < 150; i++) { step(1 / 30); state.player.hp = 100; near = Math.min(near, a.distTo(0, 700)); }
+  ok(near > 2.95 && near < 3.1, 'she stops 3 m from the player, also through the sweep (' + near.toFixed(2) + ' m)');
+}
+
+// ---- the damage window agrees with the sweep clip (the values the quest sets)
+{
+  const keep = { w: NOONWIFE.windupSec, d: NOONWIFE.damage };
+  NOONWIFE.windupSec = 0.8; NOONWIFE.damage = 30;
+  clear(); state.player.hp = 100; place(0, 700); face(0, 1);
+  const a = mon.spawn('noonwife', new THREE.Vector3(0, 0, 697), { state: 'hunt' });
+  let t = -1, hitAt = -1, clipAt = 0;
+  for (let i = 0; i < 90 && hitAt < 0; i++) { step(1 / 60, 1 / 60); if (t >= 0) t += 1 / 60; else if (a.state === 'attack') t = 0; if (state.player.hp < 100) { hitAt = t; clipAt = a._ctl.clipT - 0.4; } }
+  ok(hitAt > 0.86 && hitAt < 1.02 && clipAt > 0.85 && clipAt < 1.02 && state.player.hp === 70, 'damage lands when the blade crosses (' + hitAt.toFixed(2) + ' s after wind-up starts, clip ' + clipAt.toFixed(2) + ')');
+  NOONWIFE.windupSec = keep.w; NOONWIFE.damage = keep.d;
+}
 
 // ---- Noonwife: telegraphed scythe-sweep lunge (windup -> lunge hitbox -> recover)
 clear(); state.player.hp = 100; place(0, 700); face(0, 1);
@@ -134,7 +159,8 @@ const rs2 = ev(EV.RIDDLE_START).pop()[1]; ok(rs2.riddleId !== state.flags.noonwi
 const wrong = rs2.options.find((o) => o.id !== nw2.riddle.correct).id; mon.answerRiddle(wrong);
 ok(nw2.state === 'hunt' && ev(EV.MONSTER_HUNTING, (p) => p.on && p.kind === 'noonwife').length === 1, 'wrong answer -> hunt (+hunting event)');
 mon.answerRiddle(nw2.riddle.correct); ok(nw2.state === 'hunt', 'she does not forgive an answer twice');
-const hp0 = state.player.hp; step(2.5); ok(state.player.hp < hp0 && player.last[1] === 'noonwife' && player.last[0] === 35, 'sickle hit for 35');
+const hp0 = state.player.hp; step(2.5);
+ok(state.player.hp < hp0 && ev(EV.MONSTER_ATTACK, (p) => p.kind === 'noonwife' && p.phase === 'strike' && p.damage === 35).length >= 1, 'sickle hit for 35');
 bus.emit(EV.SHADE_BUBBLE, { position: new THREE.Vector3(0, 0, 700), radius: 9, ttl: 60 }); setSun(1, 0); step(1);
 const hpS = state.player.hp; step(5); ok(state.player.hp === hpS && (nw2.state === 'standoff' || nw2.state === 'hunt'), 'shade bubble: no hits while sheltered (state ' + nw2.state + ')');
 step(25); ok(!mon.all.includes(nw2), 'after 20 s at the edge she leaves');

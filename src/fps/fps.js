@@ -423,7 +423,7 @@ if (uFill < 0.999) { float at = vGunP.y < -0.01 ? 0.04 : vGunP.z > 0.04 ? 0.2 : 
       hud.hitMarker(h.weak); snd.hit('stone'); snd.marker(h.weak); if (h.weak) { fx.spark(h.p, h.n, 14, 0.11); snd.ring(); } hitStop(h.weak ? 70 : 35);
       if (m.fpsPts >= CFG.shatterPoints) { const n = fx.shatter(m.group, h.p); m.onHit({ damage: 1e9, weapon: 'revolver' }); if (m.group) m.group.visible = false; S.kills++; snd.crack(); hitStop(h.weak ? 130 : 90); S.kickV += h.weak ? 1.6 : 1.0; hud.killMarker(h.weak); quest?.onShatter(h.p, h.weak); fx.puff(h.p, 0xcfc9ba, 1.6, 1.8, new THREE.Vector3(0, 0.6, 0), 3.5, 0.55); return n; }
     } else if (m.kind === 'noonwife') {
-      m.fpsStagger = CFG.noonwifeStagger; m.fpsT = 0; m.fpsLock = m.pos.clone(); m.attackCd = Math.max(m.attackCd || 0, CFG.noonwifeStagger + 0.5);
+      m.fpsStagger = CFG.noonwifeStagger; m.fpsT = 0; m.attackCd = Math.max(m.attackCd || 0, CFG.noonwifeStagger + 0.5);
       if (m.state === 'attack') { m.attackPhase = null; m.setState?.('recover'); }
       fx.puff(h.p, 0xf2e6b8, 0.5, 0.7, new THREE.Vector3(0, 0.3, 0), 3, 0.5); fx.impactFlash(h.p, 0xffe9a0); hud.hitMarker(false); snd.hit('flesh'); snd.marker(false);
     }
@@ -511,11 +511,9 @@ if (uFill < 0.999) { float at = vGunP.y < -0.01 ? 0.04 : vGunP.z > 0.04 ? 0.2 : 
   function director(dt) {
     const L = getLive(); if (!L) return;
     if (!L.gameMode) { L.gameMode = true; for (const m of [L.saint, L.saint2, L.king, L.noonwife]) if (m) L.mod.despawn(m, 'game'); }
-    // stagger (noonwife): impulse back, lean, no attacks
+    // stagger (noonwife): no attacks while she reels (the reeling itself is her own clip: noonwife.js / wifeRig.js)
     for (const m of L.cast) { if (m.kind !== 'noonwife' || !(m.fpsStagger > 0) || m.removing) continue;
-      m.fpsStagger -= dt; m.fpsT += dt; const away = _d.set(m.pos.x - P.x, 0, m.pos.z - P.z).normalize(); const sp = 7 * Math.exp(-m.fpsT * 3.2);
-      m.pos.copy(m.fpsLock).addScaledVector(away, sp * dt); m.pos.y = heightAt(m.pos.x, m.pos.z); m.fpsLock.copy(m.pos); m.attackCd = Math.max(m.attackCd || 0, 0.6); m.sync?.();
-      if (m.group) m.group.rotation.x = -0.32 * Math.exp(-m.fpsT * 1.1) * Math.sin(Math.min(1, m.fpsT * 6) * Math.PI / 2); }
+      m.fpsStagger -= dt; m.fpsT += dt; m.attackCd = Math.max(m.attackCd || 0, 0.6); }
   }
 
   let tN = 0, wasGrounded = true, minAirVy = 0, landY = 0, landV = 0; const tNow = () => tN;

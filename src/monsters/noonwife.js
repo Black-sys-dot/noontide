@@ -5,6 +5,7 @@ import { E } from './events.js';
 import { pickRiddle, matchAnswer } from './riddles.js';
 import { angleDiff, clamp, damp, yawFromDelta, lerp, radialTexture, D2R } from './util.js';
 import { setState } from '../core/state.js';
+import { SWEEP, sweepTravel, stumbleTravel } from './wifeRig.js';
 
 /**
  * THE NOONWIFE (GDD 7.1). States:
@@ -18,21 +19,27 @@ export const NOONWIFE = {
   omen: [45, 60],
   sightingHold: [6, 10],
   approachSpeed: 1.1,
+  // hunt speeds, m/s, wheat / bare: watched she keeps coming at her stalk, unwatched she builds up to the run
+  unwatchedWheat: 4.6,
+  unwatchedBare: 3.8,
+  watchedWheat: 1.2,
+  watchedBare: 1.0,
+  gather: 2.4, // m/s^2 up to the run, and twice that and more back down when looked at
+  paceSpeed: 0.85,
+  strikeDist: 3.0, // she comes this close and no closer: the crescent needs the room
+  knockback: 1.5, // m, in two stumbling steps, when she is shot
   stopDist: 6,
   huntWheat: 7,
   huntBare: 3,
-  lurchWheat: 11.0,
-  lurchBare: 5.5,
   lungeTriggerDist: 3.8,
-  lungeSpeed: 12.0,
   windupSec: 0.55,
   lungeSec: 0.25,
-  hitboxStart: 0.05,
+  hitboxStart: 0.1, // seconds into the lunge: with a 0.8 s wind-up the blade crosses the player 0.95 s after it starts
   hitboxEnd: 0.22,
   recoverSec: 0.75,
   attackCd: 1.1,
   reach: 2.2,
-  hitReach: 2.85,
+  hitReach: 3.3,
   damage: 35,
   riddleSec: 20,
   standoffSec: 20,
@@ -54,6 +61,8 @@ export class Noonwife extends Monster {
     this.lookedAt = false; this.lurching = false; this.still = false;
     this.attackPhase = null; this.attackProgress = 0; this.lungeHit = false;
     this.lungeDirX = 0; this.lungeDirZ = 1;
+    this.speed = 0; this.paceDir = 1; this.paceT = 0; this.sweepT = 0; this.leaveFrom = 0;
+    this._ground = (x, z) => this.svc.env.ground(x, z);
 
     // Pre-allocated trail ring buffer (zero per-frame allocations)
     this._trailPool = [];
@@ -83,6 +92,7 @@ export class Noonwife extends Monster {
       this.attackPhase = 'windup';
       this.attackProgress = 0;
       this.lungeHit = false;
+      this.sweepT = 0; this.speed = 0;
       this.still = false;
       this.lurching = false;
       this.svc.bus.emit(E.ATTACK, { id: this.id, kind: 'noonwife', phase: 'windup' });
@@ -147,6 +157,7 @@ export class Noonwife extends Monster {
       this.snapGround();
     }
     this.huntReason = reason;
+    this.speed = NOONWIFE.watchedWheat;
     this.setState('hunt', { reason });
     this.sound('sickle', 1);
   }
@@ -154,6 +165,7 @@ export class Noonwife extends Monster {
   leave(reason) {
     if (this.state === 'leaving' || this.state === 'resolved') return;
     this.leaveReason = reason;
+    this.leaveFrom = this.state === 'resolved' ? this.stateT : 0;
     if (this.state === 'hunt' || this.state === 'attack' || this.state === 'recover' || this.state === 'standoff') this.endHuntEvent();
     this.setState('leaving', { reason });
   }
@@ -193,6 +205,9 @@ export class Noonwife extends Monster {
     this.attackCd = Math.max(0, this.attackCd - dt);
     this.lookedAt = this.state !== 'omen' && isSeenByPlayer(this.pos, this.height, this.radius + 0.35, fc, env, 120, NOONWIFE.gazeCos);
 
+    const staggered = this.fpsStagger > 0; // set by the shooting layer: she reels, she does not come on
+    if (staggered) { this.speed = 0; this.stumble(dt, fc); }
+    this.lastStagger = staggered ? this.fpsStagger : 0;
     switch (this.state) {
       case 'omen': {
         if (this.stateT >= this.omenDur) {
@@ -213,7 +228,7 @@ export class Noonwife extends Monster {
         if (this.checkProvoked(fc, d)) { this.startHunt(this.provoked ? 'provoked' : 'fled', fc); break; }
         if (d <= NOONWIFE.stopDist + 0.05) { this.beginRiddle(fc); break; }
         if (fc.pShade && d < 30) { this.standoff(dt, 'approach'); this.face(px, pz, dt); break; }
-        const ok = this.step(px, pz, NOONWIFE.approachSpeed, dt);
+        const ok = staggered || this.step(px, pz, NOONWIFE.approachSpeed, dt);
         this.face(px, pz, dt, 2);
         if (!ok) this.standoff(dt, 'approach'); else this.standoffT = 0;
         if (fc.W < 0.7) this.leave('sun');
@@ -239,18 +254,18 @@ export class Noonwife extends Monster {
       case 'recover': this.updateRecover(dt, fc); break;
       case 'standoff': {
         this.still = false;
-        this.face(px, pz, dt, 3);
         this.standoffT += dt;
         if (env.isShade(this.pos.x, this.pos.z, this.pos.y + 1.5)) {
           const ax = this.pos.x - px, az = this.pos.z - pz, al = Math.hypot(ax, az) || 1;
           this.pos.x += ax / al * 3 * dt; this.pos.z += az / al * 3 * dt; this.snapGround();
-        }
+          this.face(px, pz, dt, 3);
+        } else if (!staggered) this.pace(dt, fc, d);
         if (!fc.pShade && !env.isShade(px, pz)) { this.setState('hunt'); this.huntT = 0; break; }
         if (this.standoffT >= NOONWIFE.standoffSec) { this.endHuntEvent(); this.leave('shade'); }
         break;
       }
       case 'leaving': {
-        this.still = false;
+        this.still = false; this.speed = 0;
         this.dissolve = clamp(this.stateT / 2.5, 0, 1);
         if (this.dissolve >= 1) this.svc.despawn(this, this.leaveReason || 'timeout');
         break;
@@ -316,21 +331,18 @@ export class Noonwife extends Monster {
     if (this.percep.lostFor > NOONWIFE.loseSec) { this.leave('lost'); return; }
     if (fc.pShade) { this.endHuntEvent(); this.standoffT = 0; this.setState('standoff'); return; }
 
+    if (this.fpsStagger > 0) return;
+
     // Close range triggers telegraphed scythe-sweep lunge even if watched
     if (d <= NOONWIFE.lungeTriggerDist && this.attackCd <= 0) {
       this.setState('attack');
       return;
     }
 
-    // Stillness when the player looks directly at her; fast unnatural lurch when unseen
-    if (this.lookedAt) {
-      this.still = true;
-      this.lurching = false;
-      return;
-    }
-
+    // She never stops: watched she stalks, unseen she gathers speed
     this.still = false;
-    if (!this.lurching) {
+    if (this.lookedAt) this.lurching = false;
+    else if (!this.lurching) {
       this.lurching = true;
       this.sound('lurch', 0.9);
     }
@@ -338,12 +350,40 @@ export class Noonwife extends Monster {
     const tx = this.percep.aware > 0.15 ? fc.pp.x : this.percep.lastX;
     const tz = this.percep.aware > 0.15 ? fc.pp.z : this.percep.lastZ;
     const inW = env.inWheat(this.pos.x, this.pos.z);
-    const speed = inW ? NOONWIFE.lurchWheat : NOONWIFE.lurchBare;
-    this.face(tx, tz, dt, 9);
-    if (d > NOONWIFE.reach * 0.7) {
-      const ok = this.step(tx, tz, speed, dt);
+    const want = this.lookedAt ? (inW ? NOONWIFE.watchedWheat : NOONWIFE.watchedBare) : (inW ? NOONWIFE.unwatchedWheat : NOONWIFE.unwatchedBare);
+    this.speed += clamp(want - this.speed, -NOONWIFE.gather * 2.5 * dt, NOONWIFE.gather * dt);
+    this.face(tx, tz, dt, NOONWIFE.turn);
+    const gap = Math.hypot(tx - this.pos.x, tz - this.pos.z) - NOONWIFE.strikeDist;
+    if (gap > 0.01) {
+      const ok = this.step(tx, tz, Math.min(this.speed, gap / Math.max(dt, 1e-4)), dt);
       if (!ok) { this.endHuntEvent(); this.standoffT = 0; this.setState('standoff'); }
+    } else this.speed = 0;
+  }
+
+  /** shot: two steps backwards, 0.75 m each (the rig plants the feet to the same times: STUMBLE in wifeRig.js) */
+  stumble(dt, fc) {
+    if (this.state === 'leaving' || this.state === 'resolved') return;
+    if (this.fpsStagger > (this.lastStagger || 0) + 0.05) { // a fresh hit
+      const x = this.pos.x - fc.pp.x, z = this.pos.z - fc.pp.z, l = Math.hypot(x, z) || 1;
+      this.backX = x / l; this.backZ = z / l; this.knockT = 0; this.knockS = 0;
     }
+    this.knockT += dt;
+    const s = stumbleTravel(this.knockT) * NOONWIFE.knockback;
+    if (s > this.knockS) this.stepDir(this.backX, this.backZ, s - this.knockS);
+    this.knockS = s;
+  }
+
+  /** along the edge of the shade, sideways to the player, turning back where she cannot go on */
+  pace(dt, fc, d) {
+    const to = yawFromDelta(fc.pp.x - this.pos.x, fc.pp.z - this.pos.z);
+    this.paceT += dt;
+    // 1.45 rad off the line to the player: square to him, drifting a little in or out to keep about 9 m
+    const want = to + this.paceDir * clamp(1.57 - (d - 9) * 0.08, 1.1, 2.1);
+    this.yaw += clamp(angleDiff(this.yaw, want), -2.2 * dt, 2.2 * dt);
+    if (Math.abs(angleDiff(this.yaw, want)) > 0.7) return; // still turning: she steps round first
+    const step = NOONWIFE.paceSpeed * dt;
+    const clear = this.stepDir(Math.sin(this.yaw), Math.cos(this.yaw), step);
+    if (!clear || this.paceT > 7) { this.paceDir = -this.paceDir; this.paceT = 0; }
   }
 
   updateAttack(dt, fc, d) {
@@ -357,6 +397,7 @@ export class Noonwife extends Monster {
       const dx = fc.pp.x - this.pos.x, dz = fc.pp.z - this.pos.z;
       const len = Math.hypot(dx, dz) || 1;
       this.lungeDirX = dx / len; this.lungeDirZ = dz / len;
+      this.sweepT = this.attackProgress * SWEEP.windup;
       return;
     }
     const lt = this.stateT - wind;
@@ -367,10 +408,7 @@ export class Noonwife extends Monster {
         this.sound('sickle', 1.2);
       }
       this.attackProgress = clamp(lt / lungeDur, 0, 1);
-      if (d > 1.1) {
-        const ok = this.stepDir(this.lungeDirX, this.lungeDirZ, NOONWIFE.lungeSpeed * dt);
-        if (!ok) { this.endHuntEvent(); this.standoffT = 0; this.setState('standoff'); return; }
-      }
+      if (!this.sweepStep(SWEEP.windup + this.attackProgress * SWEEP.lunge, d)) return;
       // Hitbox timing window during mid-lunge
       if (!this.lungeHit && lt >= NOONWIFE.hitboxStart && lt <= NOONWIFE.hitboxEnd) {
         const curD = this.distTo(fc.pp.x, fc.pp.z);
@@ -385,9 +423,21 @@ export class Noonwife extends Monster {
     this.setState('recover');
   }
 
+  /** travel with the sweep clip up to time T; false if the shade stopped her */
+  sweepStep(T, d) {
+    const move = sweepTravel(T) - sweepTravel(this.sweepT);
+    this.sweepT = T;
+    const room = Math.min(move, d - NOONWIFE.strikeDist);
+    if (room > 0 && !this.stepDir(this.lungeDirX, this.lungeDirZ, room)) {
+      this.endHuntEvent(); this.standoffT = 0; this.setState('standoff'); return false;
+    }
+    return true;
+  }
+
   updateRecover(dt, fc) {
     this.attackPhase = 'recover';
     this.attackProgress = clamp(this.stateT / NOONWIFE.recoverSec, 0, 1);
+    if (!(this.fpsStagger > 0) && this.sweepT >= SWEEP.windup && !this.sweepStep(SWEEP.windup + SWEEP.lunge + this.attackProgress * SWEEP.recover, this.distTo(fc.pp.x, fc.pp.z))) return;
     this.face(fc.pp.x, fc.pp.z, dt, 2);
     if (fc.pShade) { this.endHuntEvent(); this.standoffT = 0; this.setState('standoff'); return; }
     if (this.stateT >= NOONWIFE.recoverSec) {
@@ -462,6 +512,16 @@ export class Noonwife extends Monster {
     c.lurch = this.lurching;
     c.attackPhase = this.attackPhase;
     c.attackProgress = this.attackProgress;
+    // the rigged model (wifeRig.js): which clip, where in it, and the ground for her feet
+    c.ground = this._ground;
+    this.disturber.fade = 1 - clamp((c.dissolve || 0) * 1.6, 0, 1);
+    if (this.fpsStagger > 0 && this.state !== 'leaving' && this.state !== 'resolved') { c.mode = 'stagger'; c.clipT = 0.3 + (this.knockT || 0); }
+    else if (this.state === 'attack' || (this.state === 'recover' && this.sweepT > 0)) {
+      c.mode = 'sweep';
+      c.clipT = SWEEP.pre + (this.state === 'attack' ? this.sweepT : SWEEP.windup + SWEEP.lunge + this.attackProgress * SWEEP.recover);
+    } else if (this.state === 'resolved') { c.mode = 'bow'; c.clipT = this.stateT; }
+    else if (this.state === 'leaving') { c.mode = 'bow'; c.clipT = 0.8 + this.stateT; }
+    else { c.mode = this.state === 'standoff' ? 'pace' : 'loco'; c.clipT = 0; }
     c.anim = this.state === 'attack' ? /attack|lunge|run/i : this.lurching ? /run|hunt/i : this.state === 'approach' ? /glide|walk/i : /idle/i;
 
     this.rig.tick(dt, t, c);
@@ -510,34 +570,29 @@ export class NoonwifeDirector {
 export class WheatTrail {
   constructor(scene) {
     this.group = new THREE.Group(); this.group.name = 'noonwife_wheat'; scene.add(this.group);
-    this.tex = radialTexture(32, [205, 184, 90], 1.4);
-    this.mat = new THREE.MeshBasicMaterial({ map: this.tex, transparent: true, depthWrite: false, opacity: 0.0, fog: true });
+    // the dark where her hem meets the ground (the wheat shader bends the stalks; nothing is painted over it)
+    this.tex = radialTexture(64, [38, 26, 10], 1.15);
+    this.mat = new THREE.MeshBasicMaterial({ map: this.tex, transparent: true, depthWrite: false, opacity: 0.0, fog: true, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
     this.pool = [];
-    const g = new THREE.CircleGeometry(1, 16); g.rotateX(-Math.PI / 2); this.geo = g;
-    for (let i = 0; i < 16; i++) {
-      const m = new THREE.Mesh(g, this.mat.clone());
+    this.geo = new THREE.CircleGeometry(1, 24); this.geo.rotateX(-Math.PI / 2);
+    for (let i = 0; i < 2; i++) {
+      const m = new THREE.Mesh(this.geo, this.mat.clone());
       m.visible = false; m.renderOrder = 2; this.group.add(m); this.pool.push(m);
     }
-  }
-  _put(k, x, z, r, a, env) {
-    if (k >= this.pool.length) return k;
-    const m = this.pool[k++];
-    m.visible = true;
-    m.position.set(x, env.ground(x, z) + 0.08, z);
-    m.scale.setScalar(r);
-    m.material.opacity = a;
-    return k;
+    this.up = new THREE.Vector3(0, 1, 0); this.n = new THREE.Vector3();
   }
   update(disturbers, env) {
     let k = 0;
-    for (let i = 0; i < disturbers.length; i++) {
+    for (let i = 0; i < disturbers.length && k < this.pool.length; i++) {
       const d = disturbers[i];
       if (d.strength <= 0.01) continue;
-      const tr = d.trail;
-      k = this._put(k, d.x, d.z, d.radius * 1.4, 0.55 * d.strength, env);
-      for (let j = tr.length - 1; j >= 0 && k < this.pool.length; j--) {
-        k = this._put(k, tr[j].x, tr[j].z, d.radius * 1.2, 0.4 * d.strength * clamp(1 - tr[j].age / 8, 0, 1), env);
-      }
+      const m = this.pool[k++], x = d.x, z = d.z;
+      m.visible = true;
+      this.n.set(env.ground(x - 0.4, z) - env.ground(x + 0.4, z), 0.8, env.ground(x, z - 0.4) - env.ground(x, z + 0.4)).normalize();
+      m.quaternion.setFromUnitVectors(this.up, this.n);
+      m.position.set(x, env.ground(x, z) + 0.04, z);
+      m.scale.setScalar(1.0);
+      m.material.opacity = 0.62 * Math.min(1, d.strength) * (d.fade ?? 1);
     }
     for (; k < this.pool.length; k++) this.pool[k].visible = false;
   }
