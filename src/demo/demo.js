@@ -21,9 +21,8 @@ import { createGround, GROUND_GLSL, FIELD_GLSL } from './ground.js';
 import { createCover, STONE_DAWN } from './grass.js';
 import { applyCascades, createAO, ASSET_LIGHT } from './lighting.js';
 import { buildLayout, makeRubble, makeScatter, MONO, START, CAMP, SKULL, KING } from './dressing.js';
-import { createSurveyor } from '../player/surveyor.js';
+import { createShadowFigure } from '../player/shadowFigure.js';
 import { CAM } from '../player/cameraRig.js';
-import { loadWeaponModel } from '../combat/models.js';
 import { createModels } from '../monsters/models.js';
 import { initCreatures } from './creatures.js';
 import { initFps } from '../fps/fps.js';
@@ -479,45 +478,19 @@ for (const [kind, x, z] of CREATURES) {
   addBlob(x, z, 0.9, 0.9, 0.5); dynamicRigs.push({ kind, rg, x, z, yaw: 0, ph: x });
 }
 
-/* ------------------------------------------------------------------ the Surveyor (rigged, third person) + weapons */
-setMsg('the Surveyor...');
-const sv = await createSurveyor(ctx);
-const svReal = !sv.isPlaceholder && sv.hasClips;
-const body = new THREE.Group(); scene.add(body);
+/* ------------------------------------------------------------------ the player: first person only. No body is loaded, a tiny invisible figure throws the sun shadow */
+const sv = createShadowFigure();
+const body = new THREE.Group(); scene.add(body); body.add(sv.root);
 const svBlob = addBlob(START.x, START.z, 0.62, 0.62, 0.5);
-if (svReal) { body.add(sv.root); tuneObject(sv.root, 'char', { inPlace: true, cast: true }); } else skipped.push('surveyor_hero');
-const weapons = {}, vmWeapons = {}, foregrips = {};
+const vmWeapons = {}; // view models by slot, filled by fps.js
 const vm = new THREE.Group(); vm.name = 'viewmodel'; vm.visible = false; scene.add(vm);
 const vmHolder = new THREE.Group(); vm.add(vmHolder);
 camera.near = 0.05; camera.updateProjectionMatrix();
-if (svReal) for (const [id, asset, name] of [['revolver', 'brass_revolver', 'brass_revolver'], ['carbine', 'rune_carbine', 'rune_carbine']]) {
-  try {
-    const w = await loadWeaponModel(ctx, id, asset);
-    if (!w?.root?.userData?.fit) { skipped.push(name); continue; } // fit info exists only for the real GLB; the procedural stand-in is never shown
-    tuneObject(w.root, 'metal', { inPlace: false, cast: true }); w.root.visible = false; sv.sockets.handR.add(w.root); weapons[id] = w.root;
-    { const fg = new THREE.Object3D(); fg.name = 'foregrip'; fg.position.copy(w.foregrip); w.root.add(fg); foregrips[id] = fg; } // support-hand target (left hand reaches it for the carbine)
-    const vw = await loadWeaponModel(ctx, id, asset);
-    if (vw?.root?.userData?.fit) {
-      tuneObject(vw.root, 'metal', { inPlace: false, cast: false });
-      vw.root.traverse((o) => { if (o.isMesh) { o.castShadow = false; o.frustumCulled = false; } });
-      vw.root.visible = false; vmHolder.add(vw.root); vmWeapons[id] = vw.root;
-    }
-  } catch (e) { skipped.push(name); }
-}
 /* ------------------------------------------------------------------ controls + camera */
 const keys = new Set();
 const P = { x: START.x, z: START.z, y: heightAt(START.x, START.z), vx: 0, vz: 0, vy: 0, speed: 0, bodyYaw: 0, prevBodyYaw: 0, phase: 0, grounded: true, crouch: 0, aimDrive: 0, fireT: 9, sprint: false };
-const C = { yaw: 0, pitch: -0.14, dist: 4.6, first: false, free: null, aimT: 0, boom: 4.6, fov: 62, side: 1, sideS: 1, posInit: false };
-let weaponIdx = weapons.revolver ? 1 : 0; const weaponList = [null, ...['revolver', 'carbine'].filter((k) => weapons[k])];
-const syncWeapons = () => {
-  const w = weaponList[weaponIdx];
-  for (const k in weapons) weapons[k].visible = !C.first && w === k;
-  for (const k in vmWeapons) vmWeapons[k].visible = C.first && w === k;
-  sv.setSupportHand?.(!C.first && w === 'carbine' ? foregrips.carbine : null);
-};
-const setWeapon = (i) => { weaponIdx = i % weaponList.length; syncWeapons(); };
-const setFirstPerson = (fp) => { C.first = !!fp; sv.setVisibility(C.first ? 'shadow' : 'full'); syncWeapons(); };
-setWeapon(weaponIdx);
+const C = { yaw: 0, pitch: -0.14, dist: 4.6, first: true, free: null, aimT: 0, boom: 4.6, fov: 62, side: 1, sideS: 1, posInit: false };
+const activeWeapon = 'revolver'; // the slot in the hands (the Arcflare lives in this slot)
 const MV = { walk: 1.6, jog: 3.5, sprint: 6.0, crouch: 1.5, accel: 13, decel: 17, air: 5, gravity: 19, jump: 6.2, aimMul: 0.55 };
 let viewTitleT = 0;
 addEventListener('keydown', (e) => {
@@ -528,11 +501,8 @@ addEventListener('keydown', (e) => {
   keys.add(k);
   if (k === 'KeyE' && fps) { if (!e.repeat) fps.interact(); return; }
   if (k === 'KeyH') { for (const id of ['hint', 'ctl']) $(id).classList.toggle('hide'); }
-  else if (k === 'KeyV') { C.free = null; setFirstPerson(!C.first); }
-  else if (k === 'KeyF') setWeapon(weaponIdx + 1);
   else if (k === 'KeyQ' && fps) fps.tonic();
-  else if (k === 'KeyR' && weaponList[weaponIdx] && svReal) { if (fps) fps.reload(); else sv.reload?.(); }
-  else if (k === 'KeyQ') C.side = -C.side;
+  else if (k === 'KeyR') fps?.reload();
   else if (k === 'Space' && P.grounded && !C.free) P.vy = MV.jump;
   else if (/^Digit[1-5]$/.test(k)) gotoView(+k.slice(5));
   else if (k === 'KeyT') autoTime = !autoTime;
@@ -543,7 +513,7 @@ addEventListener('blur', () => keys.clear());
 let dragging = false;
 canvas.addEventListener('click', () => { if (document.pointerLockElement !== canvas) canvas.requestPointerLock?.(); });
 let aiming = false;
-canvas.addEventListener('mousedown', (e) => { if (e.button === 2) aiming = true; else { dragging = true; if (e.button === 0 && weaponList[weaponIdx] && document.pointerLockElement === canvas && svReal) { if (fps) fps.fire(); else { P.fireT = 0; vmS.recoil = 1; sv.fire?.(); } } } });
+canvas.addEventListener('mousedown', (e) => { if (e.button === 2) aiming = true; else { dragging = true; if (e.button === 0 && document.pointerLockElement === canvas) fps?.fire(); } });
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 addEventListener('mouseup', (e) => { if (e.button === 2) aiming = false; else dragging = false; });
 addEventListener('mousemove', (e) => {
@@ -551,9 +521,8 @@ addEventListener('mousemove', (e) => {
   const dx = e.movementX || 0, dy = e.movementY || 0; if (!dx && !dy) return;
   releaseFree(); const sn = 0.0022 * (window.__fpsSens ?? 1); C.yaw -= dx * sn; C.pitch = THREE.MathUtils.clamp(C.pitch - dy * sn * (window.__fpsInvertY ? -1 : 1), -1.2, 1.35);
 });
-addEventListener('wheel', (e) => { C.dist = THREE.MathUtils.clamp(C.dist * (1 + Math.sign(e.deltaY) * 0.1), 1.6, 14); }, { passive: true });
 
-function releaseFree() { // curated camera -> orbit camera around the Surveyor, position-continuous
+function releaseFree() { // fixed view -> the player's own eyes, same direction
   if (!C.free) return; const piv = new THREE.Vector3(P.x, P.y + 1.55, P.z), d = piv.clone().sub(camera.position);
   C.dist = THREE.MathUtils.clamp(d.length(), 2.2, 14); d.normalize(); C.yaw = Math.atan2(-d.x, -d.z); C.pitch = THREE.MathUtils.clamp(Math.asin(d.y), -1.2, 1.35); C.free = null;
 }
@@ -582,7 +551,7 @@ function buildViews() {
 }
 function gotoView(n) {
   const vw = VIEWS[n - 1]; if (!vw) return;
-  P.x = vw.px; P.z = vw.pz; P.y = heightAt(P.x, P.z); P.vx = P.vz = P.speed = 0; P.bodyYaw = P.prevBodyYaw = vw.yaw; C.yaw = vw.yaw; setFirstPerson(false);
+  P.x = vw.px; P.z = vw.pz; P.y = heightAt(P.x, P.z); P.vx = P.vz = P.speed = 0; P.bodyYaw = P.prevBodyYaw = vw.yaw; C.yaw = vw.yaw;
   C.free = vw; const t = $('view'); t.textContent = n + ' / ' + VIEWS.length + '  ' + vw.title; t.style.opacity = 1; viewTitleT = 3.2;
 }
 // ?cam=g1|g2|g3: ground close-ups with the real third-person orbit camera (Surveyor standing in the cover): trail edge, low on the trail, camp fire ring
@@ -593,7 +562,7 @@ const GCAMS = {
 };
 function gotoGround(name) {
   const g = GCAMS[name]; if (!g) return;
-  P.x = g.x; P.z = g.z; P.y = heightAt(P.x, P.z); P.vx = P.vz = P.speed = 0; P.bodyYaw = P.prevBodyYaw = g.yaw; C.yaw = g.yaw; C.pitch = g.pitch; C.dist = g.dist; C.free = null; setFirstPerson(false);
+  P.x = g.x; P.z = g.z; P.y = heightAt(P.x, P.z); P.vx = P.vz = P.speed = 0; P.bodyYaw = P.prevBodyYaw = g.yaw; C.yaw = g.yaw; C.pitch = g.pitch; C.dist = g.dist; C.free = null;
 }
 
 /* ------------------------------------------------------------------ UI */
@@ -607,7 +576,6 @@ if (Q.has('shot')) for (const id of ['hint', 'ctl']) $(id).classList.add('hide')
 const dbgEl = $('dbg'); if (DEBUG) { dbgEl.style.display = 'block'; renderer.info.autoReset = false; }
 
 /* ------------------------------------------------------------------ frame */
-const _piv = new THREE.Vector3(), _dir = new THREE.Vector3();
 /* ?autoplay=seq[&autot=<s>]: scripted input (walk, turn, jog, sprint, stop, aim-strafe, crouch) for captures; autot fast-forwards then holds the clock */
 const AUTO = Q.has('autoplay') ? { t: 0, hold: false, fired: false } : null;
 const AUTO_SEQ = [ // [t0, t1, keys, yaw rate (rad/s), aim]
@@ -618,7 +586,6 @@ function autoDrive(dt) {
   if (!AUTO) return; if (!AUTO.hold) AUTO.t += dt;
   const t = AUTO.t; keys.delete('KeyW'); keys.delete('KeyA'); keys.delete('KeyD'); keys.delete('KeyC'); keys.delete('ShiftLeft'); keys.delete('AltLeft'); aiming = false;
   for (const [t0, t1, ks, yr, am] of AUTO_SEQ) if (t >= t0 && t < t1) { for (const k of ks) keys.add(k); C.yaw += yr * dt; aiming = !!am; }
-  if (t > 10.4 && t < 15.6 && weaponList[weaponIdx] == null) setWeapon(1);
 }
 function autoFastForward() { const T = +Q.get('autot'); if (!AUTO || !(T > 0)) return; releaseFree(); for (let i = 0; i < Math.round(T * 60); i++) { autoDrive(1 / 60); stepPlayer(1 / 60); stepCamera(1 / 60); } AUTO.hold = true; }
 const anim = { speed: 0, crouch: 0, grounded: true, vy: 0, turnRate: 0, phase: 0, aim: 0, aimPitch: 0, armed: 0, fwd: 0, right: 0, accelFwd: 0, accelRight: 0, camera: 0, dir: 1 };
@@ -626,18 +593,12 @@ let tNow = 0, fpsEma = 16.7, last = performance.now(), running = true;
 const monoCol = () => colliders;
 
 /* movement: accelerated kinematic body (jog default, Shift sprint, aim = walk, C crouch, Space jump), facing: movement dir / camera while aiming or in FP, turn-in-place past 70 deg */
-const POSE = Q.has('pose') ? Object.fromEntries(Q.get('pose').split(',').map((kv) => { const [k, v] = kv.split(':'); return [k, +v]; })) : null; // ?pose=speed:3,fwd:3,right:0,aim:1,armed:1,crouch:0,pitch:0,air:0,turn:0,settle:1.5
 const _gnd = (x, z) => heightAt(x, z);
 function stepPlayer(dt) {
   const a = anim;
-  if (POSE) { // capture pose: fixed body, synthetic velocity; the animation controller runs normally (settled in warmPose)
-    a.speed = POSE.speed || 0; a.fwd = POSE.fwd ?? a.speed; a.right = POSE.right || 0; a.aim = POSE.aim ? 1 : 0; a.armed = POSE.armed ? 1 : 0; a.crouch = POSE.crouch || 0; a.aimPitch = POSE.pitch || 0; a.grounded = !POSE.air; a.turnRate = POSE.turn || 0;
-    a.groundAt = _gnd; P.speed = a.speed; P.crouch = a.crouch; P.phase += a.speed * dt * 2.3; if (POSE.aim && !Q.has("noaimcam")) aiming = true; if (POSE.ph != null && sv.loco) sv.loco.state.ph = POSE.ph; P.y = heightAt(P.x, P.z); body.position.set(P.x, P.y, P.z); body.rotation.y = P.bodyYaw + Math.PI; svBlob.position.set(P.x, P.y + 0.06, P.z);
-    if (svReal) sv.update(dt, a); return;
-  }
   const mx = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0), mz = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0);
   if ((mx || mz) && C.free) releaseFree();
-  const armed = !!weaponList[weaponIdx], aimNow = aiming && armed;
+  const aimNow = aiming;
   const wantCrouch = keys.has('KeyC') || keys.has('ControlLeft');
   P.crouch += ((wantCrouch ? 1 : 0) - P.crouch) * (1 - Math.exp(-9 * dt));
   P.sprint = (keys.has('ShiftLeft') || keys.has('ShiftRight')) && mz > 0 && !aimNow && P.crouch < 0.3;
@@ -648,7 +609,7 @@ function stepPlayer(dt) {
   // acceleration limited (weight): ramps up at accel, brakes at decel, little air control
   const dvx = tx - P.vx, dvz = tz - P.vz, dl = Math.hypot(dvx, dvz);
   if (dl > 1e-5) { const rate = P.grounded ? (l > 0 ? MV.accel : MV.decel) : MV.air; const m = Math.min(1, rate * dt / dl); P.vx += dvx * m; P.vz += dvz * m; }
-  const ax = P.vx, az = P.vz; P.x += P.vx * dt; P.z += P.vz * dt;
+  P.x += P.vx * dt; P.z += P.vz * dt;
   for (const c of monoCol()) { const dx = P.x - c.x, dz = P.z - c.z, d = Math.hypot(dx, dz), m = c.r + 0.45; if (d < m && d > 1e-4) { P.x = c.x + dx / d * m; P.z = c.z + dz / d * m; } }
   const gy = heightAt(P.x, P.z);
   if (P.grounded) { if (P.y - gy > 0.5) P.grounded = false; else P.y = gy; }
@@ -656,34 +617,15 @@ function stepPlayer(dt) {
   P.speed = Math.hypot(P.vx, P.vz);
   P.fireT += dt;
   // facing
-  const faceCam = C.first || aimNow || P.fireT < 1.2 && armed;
-  let target = P.bodyYaw, rate = 9;
-  if (faceCam) { target = C.yaw; rate = 15; } else if (P.speed > 0.8) target = Math.atan2(-P.vx, -P.vz); else if (Math.abs(angDiff(P.bodyYaw, C.yaw)) > 1.22) { target = C.yaw; rate = 7; }
-  else if (P.turning) { target = C.yaw; rate = 7; }
-  { const dY = Math.abs(angDiff(P.bodyYaw, C.yaw)); if (!faceCam && P.speed <= 0.8) { if (dY > 1.22) P.turning = true; else if (dY < 0.08) P.turning = false; } else P.turning = false; }
-  P.bodyYaw += angDiff(P.bodyYaw, target) * (1 - Math.exp(-rate * dt));
+  P.bodyYaw += angDiff(P.bodyYaw, C.yaw) * (1 - Math.exp(-15 * dt));
   const turnRate = angDiff(P.prevBodyYaw, P.bodyYaw) / Math.max(dt, 1e-4); P.prevBodyYaw = P.bodyYaw; P.phase += P.speed * dt * 2.3;
   svBlob.position.set(P.x, P.y + 0.06, P.z);
   body.position.set(P.x, P.y, P.z); body.rotation.y = P.bodyYaw + Math.PI;
-  if (svReal) {
-    a.speed = P.speed; a.turnRate = turnRate; a.phase = P.phase; a.armed = armed ? 1 : 0; a.aim = aimNow ? 1 : 0; a.aimPitch = C.pitch; a.crouch = P.crouch; a.grounded = P.grounded; a.vy = P.vy;
-    const sb = Math.sin(P.bodyYaw), cb = Math.cos(P.bodyYaw); a.fwd = -sb * P.vx - cb * P.vz; a.right = cb * P.vx - sb * P.vz;
-    a.accelFwd = 0; a.accelRight = 0; a.groundAt = _gnd; void ax; void az;
-    sv.update(dt, a);
-  }
+  a.speed = P.speed; a.turnRate = turnRate; a.phase = P.phase; a.armed = 1; a.aim = aimNow ? 1 : 0; a.aimPitch = C.pitch; a.crouch = P.crouch; a.grounded = P.grounded; a.vy = P.vy;
+  const sb = Math.sin(P.bodyYaw), cb = Math.cos(P.bodyYaw); a.fwd = -sb * P.vx - cb * P.vz; a.right = cb * P.vx - sb * P.vz; a.groundAt = _gnd;
+  sv.update(dt, a);
 }
-/* camera: over-the-shoulder spring arm (terrain + prop collision, quick pull-in / slow release), RMB aim shifts the shoulder + zooms + narrows the FOV, V = first person */
-const _ro = new THREE.Vector3(), _rd = new THREE.Vector3();
-function boomFree(piv, dir, maxLen) { // distance along dir (unit) before terrain / a prop collider
-  let best = maxLen;
-  for (let t = 0.25; t <= maxLen; t += 0.2) {
-    const x = piv.x + dir.x * t, y = piv.y + dir.y * t, z = piv.z + dir.z * t;
-    if (y < heightAt(x, z) + 0.35) { best = Math.max(0.3, t - 0.25); break; }
-    let hit = false; for (const c of monoCol()) { const dx = x - c.x, dz = z - c.z; if (dx * dx + dz * dz < (c.r + 0.2) * (c.r + 0.2) && c.r > 0.8) { hit = true; break; } }
-    if (hit) { best = Math.max(0.3, t - 0.3); break; }
-  }
-  return best;
-}
+/* camera: first person (head bob, view model sway); C.free = a fixed view (title, captures) */
 const VM_POSE = {
   revolver: { hip: [0.16, -0.15, -0.34], hipRot: [0.03, 0.09, -0.04], ads: [0.0, -0.052, -0.26], kickZ: 0.035, kickP: 0.08 },
   carbine:  { hip: [0.18, -0.155, -0.43], hipRot: [0.03, 0.09, -0.04], ads: [0.0, -0.054, -0.48], kickZ: 0.025, kickP: 0.05 },
@@ -698,8 +640,8 @@ function stepCamera(dt = 1 / 60) {
   vmS.recoil *= Math.exp(-11 * dt);
   if (C.free) { vm.visible = false; camera.position.copy(C.free.cam); camera.lookAt(C.free.look); return; }
   camera.rotation.order = 'YXZ';
-  const activeW = weaponList[weaponIdx], armed = !!activeW, aimNow = aiming && armed;
-  C.aimT += ((aimNow ? 1 : 0) - C.aimT) * (1 - Math.exp(-11 * dt)); C.sideS += (C.side - C.sideS) * (1 - Math.exp(-9 * dt));
+  const activeW = activeWeapon, aimNow = aiming;
+  C.aimT += ((aimNow ? 1 : 0) - C.aimT) * (1 - Math.exp(-11 * dt));
   const base = window.__fpsFov ?? 62, fovT = (aimNow ? base * 0.74 : P.sprint ? base + 4 : base); C.fov += (fovT - C.fov) * (1 - Math.exp(-(aimNow ? 14 : 7) * dt));
   if (Math.abs(camera.fov - C.fov) > 0.01) { camera.fov = C.fov; camera.updateProjectionMatrix(); }
   const eye = THREE.MathUtils.lerp(CAM.eye, CAM.crouchEye, P.crouch);
@@ -723,22 +665,7 @@ function stepCamera(dt = 1 / 60) {
       const rz = pose.hipRot[2] * k - Math.sin(P.phase) * 0.018 * moveN * swayMul;
       vmHolder.position.set(vx, vy, vz); vmHolder.rotation.order = 'YXZ'; vmHolder.rotation.set(rx, ry, rz);
     }
-    return;
   }
-  vm.visible = false;
-  const cp = Math.cos(C.pitch);
-  _dir.set(-Math.sin(C.yaw) * cp, Math.sin(C.pitch), -Math.cos(C.yaw) * cp); // view dir
-  const shoulder = THREE.MathUtils.lerp(0.5, 0.5, C.aimT) * C.sideS, up = THREE.MathUtils.lerp(0.22, 0.3, C.aimT);
-  // spring-arm pivot: the follow point trails the body a little (exp. smoothing, snaps after a teleport) so the camera has weight but never jitters
-  if (!C.pv || Math.hypot(P.x - C.pv.x, P.z - C.pv.z) > 3) C.pv = new THREE.Vector3(P.x, P.y, P.z);
-  C.pv.x = damp(C.pv.x, P.x, 12, dt); C.pv.z = damp(C.pv.z, P.z, 12, dt); C.pv.y = damp(C.pv.y, P.y, 9, dt);
-  _piv.set(C.pv.x + Math.cos(C.yaw) * shoulder, C.pv.y + eye + up, C.pv.z - Math.sin(C.yaw) * shoulder);
-  const want = THREE.MathUtils.lerp(C.dist, 2.2, C.aimT) * (1 - 0.15 * P.crouch);
-  _rd.copy(_dir).negate(); const free = boomFree(_piv, _rd, want + 0.3) - 0.3;
-  const tgt = Math.max(0.3, Math.min(want, free)); C.boom = tgt < C.boom ? damp(C.boom, tgt, 40, dt) : damp(C.boom, tgt, 4, dt); C.boom = Math.min(C.boom, Math.max(0.3, free));
-  camera.position.copy(_piv).addScaledVector(_rd, C.boom);
-  const gmin = heightAt(camera.position.x, camera.position.z) + 0.3; if (camera.position.y < gmin) camera.position.y = gmin;
-  camera.rotation.set(C.pitch, C.yaw, 0);
 }
 function stepCreatures(dt, t) {
   for (const d of dynamicRigs) {
@@ -793,8 +720,7 @@ function frame(now) {
 if (!CALM) { setMsg('waking the creatures...'); try { live = await initCreatures({ ctx, mm, ground, tune: (g) => g.traverse((o) => { if (o.isMesh && o.material && !o.material.isShaderMaterial) { (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => tuneMaterial(m, 'char', true)); o.castShadow = true; o.receiveShadow = false; } }), P, KING, state, bus, camera }); } catch (e) { console.error('[demo] creatures', e); } }
 // FPS micro v1 (src/fps): gun, shooting, minimal day loop. First person is the default; ?tp keeps the third-person camera, ?nogame disables the layer.
 const stepWorld = (dt) => { tNow += dt; stepPlayer(dt); stepCamera(dt); camera.updateMatrixWorld(true); mm.update(dt, tNow); live?.update(dt); fps?.update(dt); };
-if (!Q.has('tp')) setFirstPerson(true);
-if (!Q.has('nogame') && !Q.has('tp') && svReal) fps = initFps({ scene, camera, renderer, state, bus, Q, C, P, vm, vmHolder, vmS, vmWeapons, VM_POSE, canvas, heightAt, KING, getLive: () => live, audio, placed, colliders, occluders: scatter.occluders, paths: layout.paths, setHour: (h) => window.__demo?.setHour(h), setAim: (v) => { aiming = !!v; }, setQuality: (n) => { quality.set(n); $('q').value = n; }, tune: (r) => tuneObject(r, 'metal', { inPlace: false, cast: false }) });
+if (!Q.has('nogame')) fps = initFps({ scene, camera, renderer, state, bus, Q, C, P, vm, vmHolder, vmS, vmWeapons, VM_POSE, canvas, heightAt, KING, getLive: () => live, audio, placed, colliders, occluders: scatter.occluders, paths: layout.paths, setHour: (h) => window.__demo?.setHour(h), setAim: (v) => { aiming = !!v; }, setQuality: (n) => { quality.set(n); $('q').value = n; }, tune: (r) => tuneObject(r, 'metal', { inPlace: false, cast: false }) });
 buildViews();
 if (Q.has('view')) gotoView(+Q.get('view'));
 if (Q.has('cam')) gotoGround(Q.get('cam'));
@@ -812,19 +738,15 @@ window.__perfWorld = (part) => {
   if (part === 'bloom') { const p = R.post.composer.passes; const i = p.length - 1; const e = p[i]; e.enabled = false; p[i - 1].renderToScreen = true; return () => { e.enabled = true; p[i - 1].renderToScreen = false; }; }
   if (part === 'res') { quality.drs = 0.8; quality.apply(); return () => { quality.drs = 1; quality.apply(); }; }
 };
-// capture options for the player (scripts/shot.mjs --extra): cyaw/cpitch/cdist orbit camera, byaw body yaw, fp=1 first person, pose=... (see POSE), clip=<UAL clip>&ct=<0..1> raw clip pose, wpn=0|1|2
+// capture options for the player (scripts/shot.mjs --extra): cyaw/cpitch look direction, bx/bz position, byaw body yaw, fp=1 settles the camera, aimcam=1 aims
 if (Q.has('cyaw')) { releaseFree(); C.yaw = +Q.get('cyaw'); C.pitch = num('cpitch', -0.1); C.dist = num('cdist', 3.6); C.free = null; }
 if (Q.has('bx') || Q.has('bz')) { P.x = num('bx', P.x); P.z = num('bz', P.z); P.y = heightAt(P.x, P.z); body.position.set(P.x, P.y, P.z); } // capture: body position
 if (Q.has('byaw')) P.bodyYaw = P.prevBodyYaw = +Q.get('byaw');
-if (Q.has('wpn')) setWeapon(+Q.get('wpn'));
-if (Q.has('fp')) setFirstPerson(true);
 if (Q.has('aimcam')) { aiming = true; }
 vmS.pyaw = C.yaw; vmS.ppitch = C.pitch;
-if (svReal && Q.has('clip')) sv.loco?.poseClip(Q.get('clip'), num('ct', 0), true);
-if (svReal && AUTO) autoFastForward();
-if (svReal && POSE) { for (let i = 0; i < 180; i++) { if (i === 172 && POSE.fire) sv.fire(); if (i === 150 && POSE.reload) sv.reload(); stepPlayer(1 / 60); } }
-if (svReal && !POSE && !Q.has('clip')) sv.update(1 / 60, anim);
-if (Q.has('aimcam') || Q.has('fp') || POSE) { for (let i = 0; i < 120; i++) stepCamera(1 / 60); }
+if (AUTO) autoFastForward();
+sv.update(1 / 60, anim);
+if (Q.has('aimcam') || Q.has('fp')) { for (let i = 0; i < 120; i++) stepCamera(1 / 60); }
 // capture: ?simt=<s>[&away=1] fast-forwards the live creatures (the player looks away if `away`, so unseen-advance can be shown), then restores the view
 if (live && Q.has('simt')) { const n = Math.round(+Q.get('simt') * 30), y0 = C.yaw, p0 = C.pitch; for (let i = 0; i < n; i++) { if (Q.has('away')) { C.yaw = y0 + Math.PI; } tNow += 1 / 30; stepPlayer(1 / 30); stepCamera(1 / 30); mm.update(1 / 30, tNow); live.update(1 / 30); } C.yaw = y0; C.pitch = p0; for (let i = 0; i < 4; i++) { stepCamera(1 / 30); mm.update(1 / 30, tNow); } }
 if (fps && (Q.has('fpsdbg') || Q.has('fpscap'))) fps.capture(Q.get('fpsdbg') || Q.get('fpscap'), stepWorld);
@@ -836,7 +758,7 @@ window.__demo = {
   stop() { running = false; renderer.setAnimationLoop(null); },
   start() { if (running) return; running = true; last = performance.now(); renderer.setAnimationLoop(frame); },
   fps, live: () => live, look(yaw, pitch) { C.yaw = yaw; if (pitch != null) C.pitch = pitch; }, tp(x, z) { P.x = x; P.z = z; P.y = heightAt(x, z); },
-  birches, grass: () => cover?.summary(), cover, ground, setAim(v) { aiming = !!v; }, setWeapon, LOOK,
+  birches, grass: () => cover?.summary(), cover, ground, setAim(v) { aiming = !!v; }, LOOK,
   setHour(h) { state.time.hour = h; hourEl.value = h; clockEl.textContent = fmtClock(h); },
 };
 console.info('[demo] placed:', [...placed.keys()].join(', '), '| creatures:', dynamicRigs.map((d) => d.kind).join(', '), '| skipped (no real asset):', skipped.join(', ') || 'none');
