@@ -59,7 +59,7 @@ export function createQuest(o) {
   const testTonic = Q.has('testtonic');
   let cover = null, sim = null;
   const Qs = { active: false, day: 1, stage: 'journal', t: 0, st: 0, hour: CHAPTERS.journal.hour, tonics: 3, reading: null, shade: false, shadeT: 0, hold: 0, sign: 0, ridge: 0, fallback: false, spT: 6, spN: 0, lastGrab: -9, kingT: 0, endT: -1, fadeT: -1, fadeMid: null, shift: 0, noon: {}, nwDone: false, cp: null, stats: freshStats(), base: freshStats(), survey: [], spots: [], notes: [], stocked: new Set(), surveyT: 0, surveyId: null, taught: false, capT: 0,
-    persist: !Q.has('perf') && !Q.has('fpsdbg') && !Q.has('fpscap'), log: [] };
+    jester: false, persist: !Q.has('perf') && !Q.has('fpsdbg') && !Q.has('fpscap') && !Q.has('boss'), log: [] };
   NOONWIFE.standoffSec = 1e9; NOONWIFE.loseSec = 1e9; NOONWIFE.windupSec = 0.8; NOONWIFE.attackCd = 2.2;
   SAINT.windupSec = 0.7; SAINT.minW = -1; KING_CFG.holdByTier[0] = 2.8; // minW: the sun being up is enough (shade and night are handled here)
   const perks = () => perksFor(surveyPct(Qs.survey));
@@ -137,7 +137,7 @@ export function createQuest(o) {
   const log = (m) => { Qs.log.push(m); console.warn('[quest] ' + m); };
   function persist() {
     if (!Qs.persist || !Qs.cp) return;
-    writeSave({ ...Qs.cp, day: Qs.day, survey: Qs.survey, spots: Qs.spots, notes: Qs.notes, stats: Qs.stats, base: Qs.base, playSec: Math.round(Qs.t) });
+    writeSave({ ...Qs.cp, jester: Qs.jester, jesterAt: Qs.jesterAt, day: Qs.day, survey: Qs.survey, spots: Qs.spots, notes: Qs.notes, stats: Qs.stats, base: Qs.base, playSec: Math.round(Qs.t) });
   }
   const checkpoint = (stage = Qs.stage, hour = Qs.hour) => { Qs.cp = { stage, hour, at: [P.x, P.z, C.yaw], tonics: Qs.tonics, vigour: Math.max(1, Math.round(Math.min(cfg.hp, state.player.hp))), nwDone: Qs.nwDone }; persist(); };
   /** Progress made (survey, a cache): free days and nights move the checkpoint here; the story keeps its own and only stores the progress. */
@@ -307,6 +307,7 @@ export function createQuest(o) {
     for (const m of alive) if (m.rise < 1 && m.group) { m.rise = Math.min(1, m.rise + dt / 1.3); m.group.position.y = m.pos.y - (1 - ss(0, 1, m.rise)) * 2.4; }
     if ((shadowT -= dt) <= 0) { shadowT = 0.5; // only the three nearest Saints throw shadows
       alive.sort((a, b) => a.dist - b.dist).forEach((m, i) => { const on = i < 3 && m.dist < 45; if (m.shadowOn !== on && m.group) { m.shadowOn = on; m.group.traverse((o) => { if (o.isMesh) o.castShadow = on; }); } }); }
+    if (ctl.boss?.()?.engaged) { for (const m of alive) L.mod.despawn(m, 'jester'); Qs.spT = Math.max(Qs.spT, 6); return; } // the jester has the field to himself
     const want = saintTarget();
     // the field fills quickly once, then a broken Saint is only replaced after a breather
     if (alive.length >= want) Qs.filled = true;
@@ -425,7 +426,7 @@ export function createQuest(o) {
   }
   function place(x, z, lookAt, pitch = -0.08) { P.x = x; P.z = z; P.y = heightAt(x, z); P.vx = P.vz = P.vy = P.speed = 0; P.grounded = true; C.free = null; C.pv = null; if (lookAt) C.yaw = Math.atan2(-(lookAt.x - x), -(lookAt.z - z)); C.pitch = pitch; P.bodyYaw = P.prevBodyYaw = C.yaw; }
   function spawnPoint() { const d = { x: 396 - BOOK.x, z: -396 - BOOK.z }, l = Math.hypot(d.x, d.z) || 1; return { x: BOOK.x + d.x / l * 4.5, z: BOOK.z + d.z / l * 4.5 }; }
-  const reset0 = () => { Object.assign(Qs, { active: true, day: 1, t: 0, spN: 0, tonics: 3, fallback: false, shift: 0, nwDone: false, stats: freshStats(), base: freshStats(), survey: [], spots: [], notes: [], stocked: new Set(), taught: false, cp: null, log: [], hour: CHAPTERS.journal.hour }); applyPerks(); };
+  const reset0 = () => { Object.assign(Qs, { jester: false, jesterAt: null, active: true, day: 1, t: 0, spN: 0, tonics: 3, fallback: false, shift: 0, nwDone: false, stats: freshStats(), base: freshStats(), survey: [], spots: [], notes: [], stocked: new Set(), taught: false, cp: null, log: [], hour: CHAPTERS.journal.hour }); applyPerks(); };
   /** Start (or restart) from the first dawn. */
   function begin() {
     clearWorld(); clearProps(); reset0(); setHour(Qs.hour); state.player.hp = cfg.hp;
@@ -446,7 +447,7 @@ export function createQuest(o) {
   }
   function continueGame(sv) {
     clearWorld(); clearProps(); reset0();
-    Object.assign(Qs, { day: sv.day, t: sv.playSec, stats: { ...sv.stats }, base: { ...sv.base }, survey: [...sv.survey], spots: [...sv.spots], notes: [...sv.notes] });
+    Object.assign(Qs, { jester: !!sv.jester, jesterAt: sv.jesterAt || null, day: sv.day, t: sv.playSec, stats: { ...sv.stats }, base: { ...sv.base }, survey: [...sv.survey], spots: [...sv.spots], notes: [...sv.notes] });
     applyPerks(); ensureCover(); dressSpots(); state.player.hp = Math.max(40, sv.vigour); hud.snapHp?.(state.player.hp); resumeFrom(sv); Qs.tonics = Math.min(perks().tonicMax, Math.max(sv.tonics, 2));
     log(`continue day ${sv.day} at ${sv.stage} hour ${Qs.hour.toFixed(2)} survey ${surveyPct(Qs.survey)}% caches ${Qs.spots.length}`);
   }
@@ -465,7 +466,7 @@ export function createQuest(o) {
 
   const api = {
     state: Qs, ui, au, fire, CACHE, BOOK, SIGN, RIDGE, MONO, SKULL, KING, TENT, marks, spots, get cover() { return cover; }, get skullSpot() { return skullSpot; },
-    begin, newGame, continueGame, title, retry, jump, update, interact, key, close, emit, rotate, saints, monoR, dist, ensureCover, shadedAt, place, spawnSaint, blocked,
+    checkpoint: () => checkpoint(), begin, newGame, continueGame, title, retry, jump, update, interact, key, close, emit, rotate, saints, monoR, dist, ensureCover, shadedAt, place, spawnSaint, blocked,
     stay, sleep, openBook, holdE, survey, search, perks, tentReach,
     get reading() { return Qs.reading; }, get active() { return Qs.active; },
     /** Night is calm: nothing may hurt. */

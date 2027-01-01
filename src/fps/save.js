@@ -24,6 +24,8 @@ export function parseSave(raw) {
     v: SAVE_VERSION, day, stage: s.stage, hour: num(s.hour, 0, 23.99, c.hour), at, tonics: Math.floor(num(s.tonics, 0, 5, 3)), vigour: num(s.vigour, 1, 100, 100),
     survey: list(s.survey, LANDMARKS.map((l) => l.id)), spots: list(s.spots, SPOTS.map((p) => p.id)), notes: list(s.notes, ['journal', 'stone', 'fragment']),
     stats: stats(s.stats), base: stats(s.base), nwDone: !!s.nwDone, playSec: num(s.playSec, 0, 1e8, 0),
+    ...(s.jester === true ? { jester: true } : {}), // the jester of the ridge road is beaten
+    ...(s.jester === true && s.jesterAt && [s.jesterAt.x, s.jesterAt.z, s.jesterAt.yaw].every(Number.isFinite) ? { jesterAt: { x: s.jesterAt.x, z: s.jesterAt.z, yaw: s.jesterAt.yaw, horn: Array.isArray(s.jesterAt.horn) && s.jesterAt.horn.length === 16 && s.jesterAt.horn.every(Number.isFinite) ? [...s.jesterAt.horn] : null } } : {}), // where he fell
   };
 }
 export function parseSettings(raw) {

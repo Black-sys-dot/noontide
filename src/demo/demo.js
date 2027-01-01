@@ -764,6 +764,9 @@ window.__demo = {
 console.info('[demo] placed:', [...placed.keys()].join(', '), '| creatures:', dynamicRigs.map((d) => d.kind).join(', '), '| skipped (no real asset):', skipped.join(', ') || 'none');
 setMsg('opening the field book...');
 if (fps) await Promise.race([fps.ready, new Promise((r) => setTimeout(r, 15000))]).catch((e) => console.warn('[demo] ready', e)); // the title is up before the page is uncovered
+// test only: the scripted jester fight (?shot&fpsdbg=bossrun, scripts/jestershot.mjs)
+if (SHOT && fps && Q.get('fpsdbg') === 'bossrun') await (await import('../fps/enemies/jesterBoss-sim.js')).bossSim({ Q, fps, P, C, state, camera, canvas, shadows: W.visual.shadows, step: stepWorld,
+  draw: (gun) => { updateEnv(state.time.hour); mm.update(0, tNow); demoLights(); R.draw(1 / 60); if (gun) fps.drawViewmodel(); } });
 // test only: films of the Noonwife (scripts/nwfilm.sh)
 if (SHOT && fps && live && Q.has('nwfilm')) await (await import('./nwfilm.js')).nwfilm({ list: Q.get('nwfilm').split(','), shadows: W.visual.shadows, lights: scene, fps, live, P, C, state, bus, ground, camera, canvas, renderer, step: stepWorld,
   draw: (gun) => { updateEnv(state.time.hour); mm.update(0, tNow); demoLights(); R.draw(1 / 60); if (gun) fps.drawViewmodel(); } });

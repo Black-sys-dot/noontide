@@ -10,6 +10,7 @@ import { createHud } from './hud.js';
 import { NOONWIFE } from '../monsters/noonwife.js';
 import { SAINT } from '../monsters/hollowSaint.js';
 import { createQuest } from './quest.js';
+import { createJesterBoss } from './enemies/jesterBoss.js';
 import { createPerf } from './perf.js';
 import { createTitle, createSettingsForm } from './title.js';
 import { readSettings, writeSettings, readSave } from './save.js';
@@ -304,7 +305,7 @@ if (uFill < 0.999) { float at = vGunP.y < -0.01 ? 0.04 : vGunP.z > 0.04 ? 0.2 : 
   const setNode = (k, a) => { const e = N[k]; if (e) e.n.rotation[PROF.axes[k] || 'x'] = e.rest[PROF.axes[k] || 'x'] + a; };
   const emis = (k, f) => { const e = N[k]; if (e?.mats) for (const m of e.mats) m.emissiveIntensity = m.userData.e0 * f; };
 
-  let quest = null;
+  let quest = null, boss = null;
   // settings: shared by the title screen and the pause menu, stored on every change
   function applySetting(k) {
     if (k === 'sens' || !k) window.__fpsSens = S.sens = settings.sens;
@@ -368,7 +369,7 @@ if (uFill < 0.999) { float at = vGunP.y < -0.01 ? 0.04 : vGunP.z > 0.04 ? 0.2 : 
     if (document.pointerLockElement === canvas) { snd.unlock(); start(); }
     else if (S.started && !S.title && !S.dead && !S.ended && !quest?.reading) { pause(true); hud.overlay('pause'); }
   });
-  const autostart = Q.has('shot') || Q.has('autostart') || Q.has('fpscap') || Q.has('fpsdbg') || Q.has('perf');
+  const autostart = Q.has('shot') || Q.has('autostart') || Q.has('fpscap') || Q.has('fpsdbg') || Q.has('perf') || Q.has('boss');
   if (autostart) { S.started = true; resume(); } else pause(true);
 
   // --- optional small enemies (src/fps/enemies, built by another helper): loaded via import.meta.glob so a missing folder never breaks the build
@@ -399,6 +400,8 @@ if (uFill < 0.999) { float at = vGunP.y < -0.01 ? 0.04 : vGunP.z > 0.04 ? 0.2 : 
     if (spread) { const a = rnd(0, 6.283), r = Math.sqrt(Math.random()) * spread; _d.x += Math.cos(a) * r; _d.y += Math.sin(a) * r; _d.z += Math.cos(a + 1) * r * 0.5; _d.normalize(); }
     const wall = quest?.cover?.raycast(_o, _d, CFG.range) || null, wd = wall ? wall.t : Infinity; // props stop bullets
     const gd = groundHit(_o, _d, CFG.range); let r = live?.mod.raycast(_o, _d, CFG.range); if (r && r.distance > wd) r = null;
+    const bh = boss?.raycast(_o, _d, Math.min(gd, wd, r ? r.distance : Infinity, CFG.range));
+    if (bh) return { kind: 'boss', weak: bh.head, head: bh.head, p: bh.p.clone(), n: bh.n.clone() };
     if (EN) { const ts = EN.targets(); if (ts.length) { _rc.set(_o, _d); _rc.far = Math.min(gd, wd, r ? r.distance : Infinity, CFG.range); _rayObjs.length = 0; for (let i = 0; i < ts.length; i++) _rayObjs.push(ts[i].object); const hits = _rc.intersectObjects(_rayObjs, true);
       if (hits.length) { const hi = hits[0]; let tg = ts.find((t) => { for (let q = hi.object; q; q = q.parent) if (q === t.object) return true; return false; });
         if (tg) { const isHead = tg.head === true || (tg.head && tg.head.isObject3D && (() => { for (let q = hi.object; q; q = q.parent) if (q === tg.head) return true; return false; })()); return { kind: 'enemy', tg, hit: hi, weak: !!isHead, p: hi.point.clone(), n: _n.copy(_d).negate().clone() }; } } } }
@@ -413,6 +416,7 @@ if (uFill < 0.999) { float at = vGunP.y < -0.01 ? 0.04 : vGunP.z > 0.04 ? 0.2 : 
     S.lastHit = h ? { kind: h.kind, name: h.name || h.m?.kind || h.tg?.enemy?.kind || '', dist: h.p.distanceTo(camera.position) } : null;
     if (!h) return;
     if (ENERGY) { if (h.kind === 'ground') { fx.spark(h.p, h.n, 6, 0.045); fx.scorch(h.p); } else fx.spark(h.p, h.n, 10); }
+    if (h.kind === 'boss') { boss.hit(h); return; }
     if (h.kind === 'enemy') { const res = EN.hit(h.tg, h.weak ? 50 : 25, h.p, _d.clone()); if (res?.killed) quest?.onSmallKill(h.p); fx.spark(h.p, h.n, 8); hud.hitMarker(h.weak || !!res?.killed); snd.marker(h.weak); return; }
     if (h.kind === 'cover') { const [dust, chip, snap] = IMPACT[h.mat] || IMPACT.stone; fx.puff(h.p.clone().addScaledVector(h.n, 0.08), dust, 0.22, 0.9, h.n.clone().multiplyScalar(0.7), 3, 0.5); fx.chipBurst(h.p, h.n, 11, chip, 2.8, 0.9); snd.hit(snap); return; }
     if (h.kind === 'ground') { fx.puff(h.p, 0xc2a878, 0.35, 1.1, new THREE.Vector3(0, 0.5, 0), 3.2, 0.5); fx.chipBurst(h.p, h.n, 9, 0x8a6e45, 2.2, 0.8); return; }
@@ -523,6 +527,7 @@ if (uFill < 0.999) { float at = vGunP.y < -0.01 ? 0.04 : vGunP.z > 0.04 ? 0.2 : 
     if (!S.paused && S.started && !S.dead && !S.ended) {
       if (L) director(dt);
       quest?.update(dt);
+      boss?.update(dt);
       S.cd = Math.max(0, S.cd - dt); S.tonic = Math.max(0, (S.tonic || 0) - dt); if (S.autoReload > 0 && (S.autoReload -= dt) <= 0) { S.autoReload = 0; reload(); } S.since += dt; S.noHurt += dt; stepReload(dt);
       const fc = L?.mod.fc; const shade = fc ? (fc.pShade || fc.pExposure < 0.2) : false; shadeF.v += ((shade ? 1 : 0) - shadeF.v) * (1 - Math.exp(-3 * dt));
       if (shade && S.noHurt > CFG.regenDelay && state.player.hp < CFG.hp) state.player.hp = Math.min(CFG.hp, state.player.hp + CFG.regenShade * dt);
@@ -540,7 +545,7 @@ if (uFill < 0.999) { float at = vGunP.y < -0.01 ? 0.04 : vGunP.z > 0.04 ? 0.2 : 
       S.cylRot += (S.cylTarget - S.cylRot) * (1 - Math.exp(-22 * dt));
       if (S.smokeT > 0) { S.smokeT -= dt; if (((S.smokeT * 12) | 0) !== (((S.smokeT + dt) * 12) | 0)) { muzzleWorld(_mw); fx.puff(_mw, 0xcfcdc8, 0.07, 1.4, new THREE.Vector3(rnd(-0.05, 0.05), 0.35, rnd(-0.05, 0.05)), 4.5, 0.22); } }
     }
-    fx.update(dt); tN += dt; if (EN && !S.paused) EN.update(dt);
+    fx.update(dt); tN += dt; if (EN && !S.paused && !boss?.engaged) EN.update(dt);
     if (S.title) { vm.visible = false; C.yaw = titleYaw + 0.07 * Math.sin(tN * 0.09); } // the slow look across the dawn steppe
     // --- apply to the camera + viewmodel (after demo.stepCamera)
     camera.rotation.x += S.kickP; camera.rotation.y += S.kickY;
@@ -615,6 +620,7 @@ if (uFill < 0.999) { float at = vGunP.y < -0.01 ? 0.04 : vGunP.z > 0.04 ? 0.2 : 
   function capture0(name, step) {
     const alias = { endcard: 'end', saintshatter: 'saintshatter', maskshatter: 'maskshat' };
     name = alias[name] || name;
+    if (name === 'bossrun') return; // the scripted jester fight drives the game itself (enemies/jesterBoss-sim.js)
     if (quest && (name === 'questrun' || name.startsWith('q_'))) { S.cap = false; quest.capture(name, step); return; }
     S.cap = true; S.capEnemies = ENEMY_CAPS.has(name); S.started = true; resume(); const L = getLive(); if (L) L.gameMode = true; state.player.hp = 1e6;
     if (L) for (const m of [L.saint, L.saint2, L.king, L.noonwife]) if (m) L.mod.despawn(m, 'cap');
@@ -673,7 +679,7 @@ if (uFill < 0.999) { float at = vGunP.y < -0.01 ? 0.04 : vGunP.z > 0.04 ? 0.2 : 
     update(0); pause(true);
   }
   function reset() { fade = null; snd.reloadStop(); vfx?.off(); S.tonicSilent = false; S.tonic = 0; S.autoReload = 0; landY = landV = minAirVy = 0; wasGrounded = true;
-    EN?.reset(); fx.reset(); S.hitStop = 0; S.kickP = S.kickV = S.kickY = 0; S.smokeT = 0;
+    boss?.reset(); EN?.reset(); fx.reset(); S.hitStop = 0; S.kickP = S.kickV = S.kickY = 0; S.smokeT = 0;
     S.loaded.fill(true); S.cur = 0; S.cd = 0; S.since = 9; S.reload = null;
     S.dead = false; S.ended = false; S.noHurt = 0; S.kills = 0; S.shots = 0;
     state.player.hp = CFG.hp;
@@ -708,8 +714,12 @@ if (uFill < 0.999) { float at = vGunP.y < -0.01 ? 0.04 : vGunP.z > 0.04 ? 0.2 : 
     hud.heal?.(); snd.tonic?.();
   }
   // --- quest (src/fps/quest.js). Plain ?shot / ?view / ?cam captures of the showcase keep their own pose and hour: the quest stays off there.
-  quest = createQuest({ ...o, state, hud, fx, snd, S, cfg: CFG, ctl: { pause, resume, lock: lockPointer, end: endGame, uncard, fire, tonic: () => tonic(), enemies: () => EN, showTitle: (sv) => showTitle(sv), startGame: (sv) => startGame(sv), title: () => title, hudOn: showHud } });
-  const plain = !['shot', 'view', 'cam', 'bx', 'fpscap', 'fpsdbg'].some((k) => Q.has(k));
+  quest = createQuest({ ...o, state, hud, fx, snd, S, cfg: CFG, ctl: { pause, resume, lock: lockPointer, end: endGame, uncard, fire, tonic: () => tonic(), enemies: () => EN, boss: () => boss, showTitle: (sv) => showTitle(sv), startGame: (sv) => startGame(sv), title: () => title, hudOn: showHud } });
+  // the jester of the ridge road (off without his model files); ?boss=jester starts the game at his field
+  boss = createJesterBoss({ scene, camera, renderer, heightAt, P, C, Q, S, hud, fx, snd, colliders: o.colliders || [], quest: () => quest, onEngage: () => EN?.reset(),
+    hurt: (n, from) => { if (S.dead || S.paused) return; n = Math.round(n * (quest?.enemyDamage ?? 1)); state.player.hp = Math.max(0, state.player.hp - n); bus.emit('player:hurt', { amount: n, source: 'jester', hp: state.player.hp, from }); } });
+  if (Q.get('boss') === 'jester') queueMicrotask(() => { quest.begin(); quest.jump('ridge'); const a = boss.cfg.arena; quest.place(a.x + 27, a.z, a, -0.02); });
+  const plain = !['shot', 'view', 'cam', 'bx', 'fpscap', 'fpsdbg', 'boss'].some((k) => Q.has(k));
   if (Q.get('fpsdbg') === 'q_boot' || (plain && Q.has('autostart'))) queueMicrotask(() => quest.begin());
   const ready = Promise.all([enReady, arcReady]).then(() => EN?.ready).then(() => { if (!autostart) showTitle(); });
   /** captures: the reload's sound (or one shot, to compare) rendered offline, as mono samples */
@@ -720,7 +730,7 @@ if (uFill < 0.999) { float at = vGunP.y < -0.01 ? 0.04 : vGunP.z > 0.04 ? 0.2 : 
     if (stopAt) s.reloadStop(stopAt); // interrupt check: the same fade, scheduled
     return (await ctx.startRendering()).getChannelData(0);
   }
-  const api = { renderSound, reloadSeconds: (v) => RL.realTime(v, RL.VARIANTS[v].dur), camera, gl: renderer.getContext(), ready, vmFull: (on) => { vmFullNow = on || VMFULL; vmW = vmH = 0; }, S, fire, reload, tonic, reset, update, capture, drawViewmodel, hud, fx, snd, quest, interact: () => quest.interact(), nodes: N, muzzle, get paused() { return S.paused; } };
+  const api = { get boss() { return boss; }, get quest() { return quest; }, hud, snd, renderSound, reloadSeconds: (v) => RL.realTime(v, RL.VARIANTS[v].dur), camera, gl: renderer.getContext(), ready, vmFull: (on) => { vmFullNow = on || VMFULL; vmW = vmH = 0; }, S, fire, reload, tonic, reset, update, capture, drawViewmodel, hud, fx, snd, quest, interact: () => quest.interact(), nodes: N, muzzle, get paused() { return S.paused; } };
   if (Q.has('perf')) Promise.all([enReady, arcReady]).then(() => EN?.ready).then(() => createPerf({ api, quest, EN, getLive, fx, Q, start: () => {
     // a live (not frozen) quest scene: the Yellow Sign reading, in wheat, monsters and small enemies active
     quest.begin(); quest.jump('sign'); quest.place(quest.SIGN.x + 3.5, quest.SIGN.z + 1, quest.SIGN, -0.1); S.cap = false; S.started = true; resume(); state.player.hp = 1e6;

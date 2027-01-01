@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Launch NOONTIDE on the NVIDIA RTX 4050 (not the Intel iGPU).
-# Usage: ./play.sh
+# Usage: ./play.sh demo                 the game
+#        ./play.sh demo boss=jester     starts at the jester fight
 set -e
 cd "$(dirname "$0")"
 
@@ -15,5 +16,5 @@ fi
 # even if your normal Firefox is already open on the Intel GPU.
 PROFILE="$HOME/.cache/noontide-firefox"
 mkdir -p "$PROFILE"
-prime-run firefox --new-instance --profile "$PROFILE" "http://localhost:$PORT/${1:+$1.html}?debug" &
+prime-run firefox --new-instance --profile "$PROFILE" "http://localhost:$PORT/${1:+$1.html}?debug${2:+&$2}" &
 echo "NOONTIDE: http://localhost:$PORT  (RTX 4050 via prime-run; ?debug shows fps + GPU name)"
