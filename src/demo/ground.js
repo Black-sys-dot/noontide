@@ -334,7 +334,7 @@ export function createGround() {
     const ax = (x * 0.8 + z * 0.6) / 17, az = (-x * 0.6 + z * 0.8) / 7.5, drift = smooth(0.46, 0.6, fbm(ax + (n1 - 0.5) * 1.2, az, 31));
     let grass = 0.13 + 0.87 * drift; grass *= 0.72 + 0.56 * n2; grass *= 0.85 + 0.3 * n3;
     grass = Math.max(grass, 0.85 * disc.ring * smooth(0.3, 0.7, n3 + 0.2));       // tufts crowd the foot of every landmark
-    grass *= smooth(0.7 * hw, 1.7 * hw, pd) * (1 - smooth(0.13, 0.34, slope)) * smooth(0.0, 0.5, disc.excl);
+    grass *= smooth(0.7 * hw, 1.7 * hw, pd) * (1 - 0.86 * smooth(0.13, 0.34, slope) - 0.14 * smooth(0.45, 0.62, slope)) /* PLANTS: slopes keep some short grass */ * smooth(0.0, 0.5, disc.excl);
     for (const c of G.clearings) grass *= 1 - c[3] * (1 - smooth(c[2] * 0.45, c[2], Math.hypot(x - c[0], z - c[1])));
     let peb = 0.12 + 0.35 * smooth(0.45, 0.8, vnoise(x / 6, z / 6, 21)) + 0.3 * smooth(0.12, 0.34, slope);
     peb += 0.75 * (1 - smooth(hw * 0.9, hw * 2.8, pd)) * (0.5 + n3) + 1.4 * disc.ring;

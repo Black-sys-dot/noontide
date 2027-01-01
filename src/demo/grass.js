@@ -10,6 +10,7 @@ import * as THREE from 'three';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { patchStandard } from '../world/shaderlib.js';
 import { GROUND_GLSL, FIELD_GLSL, OBJ_MAX } from './ground.js';
+import { ASSET_LIGHT } from './lighting.js';
 import { CAMP } from './dressing.js'; // read at build time of the shaders only (the two modules import each other)
 
 const TAU = Math.PI * 2;
@@ -69,6 +70,19 @@ export function rockGeo(seed, detail, flat = 0.62, rough = 0.22) {
     p.setXYZ(i, x, y, z); uv.push(Math.atan2(z, x) / TAU + 0.5, y * 0.5 + 0.5);
   }
   g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.computeVertexNormals(); return g;
+}
+
+/** STONES: a broken chip for the pebbles and loose stones: lumpy block cut by a few planes, flat faces and hard edges. Same size as rockGeo. */
+function chipGeo(seed, detail, flat) {
+  const g = rockGeo(seed, detail, flat, 0.3).toNonIndexed(), p = g.attributes.position, r = rngf(seed * 31 + 7), v = new THREE.Vector3();
+  for (let c = 0; c < 6; c++) {
+    const n = new THREE.Vector3(r() * 2 - 1, 0.35 + 1.1 * r(), r() * 2 - 1).normalize(), k = 0.46 + 0.3 * r(); // cuts face up and out: a cut wall that faces sideways shades as a black slab
+    for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); const e = v.dot(n) - k; if (e > 0) { v.addScaledVector(n, -e * 0.95); p.setXYZ(i, v.x, v.y, v.z); } }
+  }
+  p.array.forEach((x, i) => { p.array[i] = x * (i % 3 === 1 ? 1.15 : 1.2); }); g.computeVertexNormals();
+  const nm = g.attributes.normal, m = new THREE.Vector3(); // half facet, half rounded: the edges stay, no face turns wholly away from the sky
+  for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); v.y = (v.y - 0.1) / flat; v.normalize(); m.fromBufferAttribute(nm, i).lerp(v, 0.55).normalize(); nm.setXYZ(i, m.x, m.y, m.z); }
+  g.setIndex([...Array(p.count).keys()]); return g;
 }
 
 /* ------------------------------------------------------------------------------------------------ shaders */
@@ -161,7 +175,9 @@ float gTilt = (gR5 - 0.5) * 0.5, gTilt2 = (gR6 - 0.5) * 0.5;
 mat3 gTm = mat3(1.0, 0.0, 0.0, 0.0, cos(gTilt), sin(gTilt), 0.0, -sin(gTilt), cos(gTilt)) * mat3(cos(gTilt2), sin(gTilt2), 0.0, -sin(gTilt2), cos(gTilt2), 0.0, 0.0, 0.0, 1.0);
 vec3 gW = gTm * gq; gW.xz = gRot * gW.xz;
 float gSink = 0.26 * gSz;
-vec3 gLocal = vec3(gP.x + gW.x, gF.r + gW.y * mix(0.7, 1.0, gR6) + gSz * 0.12 - gSink, gP.y + gW.z);
+vec2 gSl = vec2(fieldAt(gP + vec2(0.6, 0.0)).r - fieldAt(gP - vec2(0.6, 0.0)).r, fieldAt(gP + vec2(0.0, 0.6)).r - fieldAt(gP - vec2(0.0, 0.6)).r) / 1.2;
+// STONES: lie on the slope (the downhill side hung in the air and showed a black underside) and sit a little deeper
+vec3 gLocal = vec3(gP.x + gW.x, gF.r + dot(clamp(gSl, -1.0, 1.0), gW.xz) + gW.y * mix(0.7, 1.0, gR6) + gSz * 0.04 - gSink, gP.y + gW.z);
 if (gSz < 1e-3) gLocal = vec3(0.0, -1e4, 0.0);
 vec3 gNn = gTm * normal; gNn.xz = gRot * gNn.xz; vec3 objectNormal = normalize(gNn);
 vPN = objectNormal;
@@ -176,7 +192,7 @@ const BLADE_F = /* glsl */`
 float tt = vInfo.x;
 vec3 bc = mix(vCol * vec3(0.34, 0.27, 0.2), vCol, smoothstep(0.0, 0.6, tt)) * mix(1.0, 0.72, 1.0 - vInfo.y);   // dark warm root -> straw body
 bc = mix(bc, bc * vec3(1.35, 1.3, 1.12), smoothstep(0.55, 1.0, tt));                                            // bleached tip
-if (vInfo.z > 1.5) bc = vec3(0.17, 0.11, 0.06) * mix(0.7, 1.4, vCol.r);                 // twig: dark dry wood
+if (vInfo.z > 1.5) bc = vec3(0.36, 0.26, 0.14) * mix(0.8, 1.3, vCol.r);                 // twig: dry wood, not black scratches (PLANTS)
 else if (vInfo.z > 0.5) bc = mix(bc, vec3(0.78, 0.55, 0.2), 0.6);                       // seed head
 diffuseColor.rgb = max(bc * 0.82, vec3(0.0));
 `;
@@ -193,8 +209,9 @@ const ROCK_F = /* glsl */`
 vec3 rw = pow(abs(vPN), vec3(4.0)); rw /= rw.x + rw.y + rw.z;
 vec3 rc = texture2D(uPhRock, vWPos.xz * 0.9 + vUvR).rgb * rw.y + texture2D(uPhRock, vWPos.zy * 0.9 + vUvR).rgb * rw.x + texture2D(uPhRock, vWPos.xy * 0.9 + vUvR).rgb * rw.z;
 float rl = dot(rc, vec3(0.299, 0.587, 0.114));
-rc = mix(vec3(rl), rc, 0.55);
-vec3 rtint = mix(vec3(1.15, 1.04, 0.84), vec3(1.5, 1.42, 1.22), fract(vInfo.z * 17.0));
+rc = mix(vec3(rl), rc, 0.4);
+vec3 rtint = mix(vec3(1.3, 1.12, 0.82), vec3(1.72, 1.52, 1.14), fract(vInfo.z * 17.0));   // STONES: warm chalk like the big stones, not grey
+rc = mix(rc, vec3(0.36, 0.23, 0.065), 0.55 * smoothstep(0.58, 0.75, vn(vWPos.xz * 11.0 + vWPos.y * 13.0)) * smoothstep(0.3, 0.8, vPN.y));   // ochre lichen
 rc *= rtint * mix(0.8, 1.45, vInfo.x);
 rc = mix(rc, vec3(0.30, 0.24, 0.15), 0.18 * smoothstep(0.7, 1.0, vInfo.x));
 rc *= mix(0.55, 1.0, smoothstep(0.1, 0.55, vWPos.y - fieldAt(vWPos.xz).r));            // dirt/AO at the base
@@ -205,7 +222,7 @@ const ROCK_N = /* glsl */`
 `;
 // under a low sun the violet sky fill turned pale stone lilac: take most of the hue out of the sky light on stone (nothing changes above ~15 degrees)
 export const STONE_DAWN = '{ float sdk = 0.85 * (1.0 - smoothstep(0.03, 0.27, uSunDirW.y)); reflectedLight.indirectDiffuse = mix(reflectedLight.indirectDiffuse, vec3(dot(reflectedLight.indirectDiffuse, vec3(0.3, 0.6, 0.1))), sdk); reflectedLight.directDiffuse = mix(reflectedLight.directDiffuse, vec3(dot(reflectedLight.directDiffuse, vec3(0.3, 0.6, 0.1))), sdk); }\n';
-const ROCK_END = 'reflectedLight.indirectDiffuse *= mix(0.6, 1.0, vInfo.y);\n' + STONE_DAWN;
+const ROCK_END = ASSET_LIGHT + 'reflectedLight.indirectDiffuse *= mix(0.6, 1.0, vInfo.y);\n' + STONE_DAWN; // STONES: same ground bounce and sky fill as every other stone
 
 /* ------------------------------------------------------------------ painted clump cards (wheat / wildflower atlases, 2x2 cells) */
 function cardGeo() {
@@ -247,6 +264,34 @@ vCol = mix(vec3(0.86, 0.76, 0.62), vec3(1.08, 1.02, 0.88), fract(gR5 * 13.0)) * 
     vBegin: 'vec3 transformed = gLocal;\n',
   };
 }
+/* PLANTS: small steppe plants and tiny pale flowers (tiles 7 and 8 of the shrub atlas), ankle high, in soft patches */
+function herbVS() {
+  return {
+    vHead: COV_HEAD,
+    vNormal: /* glsl */`
+${PLACE}
+float hPatch = vn(gP * 0.11 + 31.0), hFl = step(0.56, vn(gP * 0.16 + 7.0)) * step(0.45, fract(aRnd.w * 23.0));
+float hOn = step(aRnd.z, smoothstep(0.02, 0.1, gF.g) * (0.12 + 0.88 * smoothstep(0.42, 0.72, hPatch)) * uCov.w) * step(0.01, gObjEx);
+float gH = mix(uCovS.x, uCovS.y, gR6 * gR6) * mix(1.0, 1.25, hFl) * hOn * gFade * smoothstep(0.35, 1.2, gDist);
+if (gH < 1e-3) COV_SKIP
+vec2 gXZ = gRot * position.xz * gH * 1.5; float gY = position.y * gH;
+vec2 gSway = uWind.xy * (0.02 + 0.07 * (0.5 + 0.5 * sin(dot(gP, uWind.xy) * 0.23 - uWind.w * 1.35))) * gH * position.y;
+vec3 gLocal = vec3(gP.x + gXZ.x + gSway.x, gF.r + gY - 0.012, gP.y + gXZ.y + gSway.y);
+vec3 objectNormal = vec3(0.0, 1.0, 0.0); vPN = objectNormal;
+float hU = fract(gR5 * 7.0) > 0.5 ? 1.0 - uv.x : uv.x;
+vUvR = vec2((2.0 + hFl + clamp(hU, 0.004, 0.996)) * 0.25, 0.5 + clamp(1.0 - uv.y, 0.004, 0.996) * 0.5);
+vInfo = vec4(uv.y, gF.b, hFl, 0.0);
+vCol = mix(vec3(0.86, 0.80, 0.66), vec3(1.12, 1.04, 0.86), fract(gR5 * 13.0));
+`,
+    vBegin: 'vec3 transformed = gLocal;\n',
+  };
+}
+const HERB_F = /* glsl */`
+vec4 ct = texture(uCard, vUvR, -0.4);
+{ vec2 ts = vec2(textureSize(uCard, 0)); vec2 dx = dFdx(vUvR) * ts, dy = dFdy(vUvR) * ts; float mip = max(0.0, 0.5 * log2(max(dot(dx, dx), dot(dy, dy))));
+  if (ct.a * (1.0 + mip * 0.25) < 0.4) discard; }
+diffuseColor.rgb = ct.rgb * vCol * mix(vec3(0.62, 0.55, 0.38), vec3(0.72, 0.68, 0.62), vInfo.z) * mix(0.62, 1.0, smoothstep(0.0, 0.5, vInfo.x)) * mix(0.75, 1.0, vInfo.y);
+`;
 const CARD_F = /* glsl */`
 vec4 ct = texture(uCard, vUvR, -0.6);
 if (ct.a < mix(0.5, 0.28, vInfo.z)) discard;
@@ -349,7 +394,7 @@ function wheatCardGeo() {
 const WHEAT_TIER = { low: 0.35, medium: 0.6, high: 1, ultra: 1 };
 
 /* ------------------------------------------------------------------------------------------------ the cover */
-export function createCover({ renderer, ground, ph, scene, cards, flora = null }) {
+export function createCover({ renderer, ground, ph, scene, cards, flora = null, herbs = null }) {
   const group = new THREE.Group(); group.name = 'ground_cover'; scene.add(group);
   const Gu = ground.uniforms, pools = [], R = rngf(1234);
   const uPlayer = { value: new THREE.Vector4(0, 0, 0, 0) };
@@ -362,8 +407,9 @@ export function createCover({ renderer, ground, ph, scene, cards, flora = null }
     for (const at of ['aCell', 'aRnd']) g.deleteAttribute(at); g.setAttribute('aCell', new THREE.InstancedBufferAttribute(aCell, 2)); g.setAttribute('aRnd', new THREE.InstancedBufferAttribute(aRnd, 4)); g.instanceCount = M;
     const uCov = { value: new THREE.Vector4(cell, grid, fade, dens) }, uCovS = { value: new THREE.Vector4(scale[0], scale[1], kind === 'rock' ? 1 : kind === 'twig' ? 2 : 0, kind === 'rock' ? 3 : 1) };
     const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: kind === 'rock' ? 0.9 : 0.78, metalness: 0, side: kind === 'rock' ? THREE.FrontSide : THREE.DoubleSide });
-    const sh = kind === 'rock' ? rockVS() : kind === 'card' ? cardVS(flowers) : bladeVS();
-    const slots = kind === 'card'
+    const sh = kind === 'rock' ? rockVS() : kind === 'herb' ? herbVS() : kind === 'card' ? cardVS(flowers) : bladeVS(); // PLANTS
+    const slots = kind === 'herb' ? { ...sh, fHead: FRAG_HEAD + 'uniform sampler2D uCard;\n', fColor: HERB_F, fNormal: CARD_N, fEnd: CARD_END } // PLANTS
+      : kind === 'card'
       ? { ...sh, fHead: FRAG_HEAD + 'uniform sampler2D uCard;\n', fColor: CARD_F, fNormal: CARD_N, fEnd: CARD_END }
       : kind === 'rock'
       ? { ...sh, fHead: FRAG_HEAD + 'uniform sampler2D uPhRock;\n' + FIELD_GLSL, fColor: ROCK_F, fNormal: ROCK_N, fEnd: ROCK_END }
@@ -400,16 +446,19 @@ export function createCover({ renderer, ground, ph, scene, cards, flora = null }
   const bigT = bladeGeo(rg, { n: 11, R: 0.28, h0: 0.22, h1: 0.5, w: 0.0095, lean: 0.85, segs: 2 });
   const stalk = bladeGeo(rg, { n: 6, R: 0.14, h0: 0.55, h1: 0.95, w: 0.0034, lean: 0.42, segs: 5, ear: true });
   const P = {};
-  P.tA = makePool('tuftA', tuftA, { cell: 1, grid: 40, K: 6, fade: 18, scale: [0.8, 1.3], kind: 'blade', bladesPer: 15 });
+  P.tA = makePool('tuftA', tuftA, { cell: 1, grid: 40, K: 5, fade: 18, scale: [0.8, 1.3], kind: 'blade', bladesPer: 15 });
   P.tB = makePool('tuftB', tuftB, { cell: 1, grid: 40, K: flora ? 1 : 3, fade: 18, scale: [0.75, 1.25], kind: 'blade', bladesPer: 14 });
   P.tC = makePool('tuftC', tuftC, { cell: 1, grid: 40, K: 4, fade: 16, scale: [0.9, 1.4], kind: 'blade', bladesPer: 6 });
   P.mid = makePool('midClump', bigT, { cell: 2, grid: 44, K: 4, fade: 42, scale: [0.9, 1.5], kind: 'blade', bladesPer: 11 });
   if (!flora) P.stalk = makePool('stalks', stalk, { cell: 2, grid: 30, K: 3, fade: 28, scale: [0.8, 1.25], kind: 'blade', bladesPer: 6, dens: 0.45 });
-  P.peb = [0, 1, 2].map((i) => makePool('pebble' + i, rockGeo(40 + i, 1, 0.55 + 0.1 * i, 0.25), { cell: 2, grid: 26, K: 3, fade: 24, scale: [0.03, 0.11], kind: 'rock', dens: 1 }));
-  P.stone = [0, 1].map((i) => makePool('stone' + i, rockGeo(60 + i, 2, 0.6 + 0.12 * i, 0.3), { cell: 5, grid: 24, K: 2, fade: 55, scale: [0.14, 0.42], kind: 'rock', dens: 0.5 }));
+  P.peb = [0, 1, 2].map((i) => makePool('pebble' + i, chipGeo(40 + i, 1, 0.55 + 0.1 * i), { cell: 2, grid: 26, K: 3, fade: 24, scale: [0.03, 0.11], kind: 'rock', dens: 1 }));
+  P.stone = [0, 1].map((i) => makePool('stone' + i, chipGeo(60 + i, 2, 0.6 + 0.12 * i), { cell: 5, grid: 24, K: 2, fade: 55, scale: [0.14, 0.42], kind: 'rock', dens: 0.5 }));
   P.twig = [0, 1].map((i) => makePool('twig' + i, twigGeo(rngf(90 + i), 0.35 + 0.25 * i), { cell: 2, grid: 24, K: 2, fade: 20, scale: [0.8, 1.4], kind: 'twig', dens: 0.65 }));
   P.carpet = makePool('carpet', bladeGeo(rg, { n: 9, R: 0.2, h0: 0.035, h1: 0.11, w: 0.0035, lean: 0.9, segs: 2 }), { cell: 0.55, grid: 34, K: 1, fade: 9, scale: [0.7, 1.4], kind: 'blade', bladesPer: 9, dens: 5.5 });
   P.grit = makePool('grit', rockGeo(71, 0, 0.6, 0.35), { cell: 0.8, grid: 22, K: 3, fade: 8.5, scale: [0.012, 0.042], kind: 'rock', dens: 2.2 });
+  // PLANTS: short dry grass of its own height and tone over the open ground out to 30 m, and small plants / flowers
+  P.short = makePool('shortGrass', bladeGeo(rg, { n: 8, R: 0.15, h0: 0.07, h1: 0.25, w: 0.0052, lean: 0.8, segs: 1 }), { cell: 1.25, grid: 48, K: 2, fade: 30, scale: [0.55, 1.5], kind: 'blade', bladesPer: 8, dens: 3.8 });
+  if (herbs) P.herb = makePool('herbs', cardGeo(), { cell: 1.1, grid: 48, K: 1, fade: 26, scale: [0.09, 0.24], kind: 'herb', tex: herbs, dens: 0.8 });
   // painted wheat drifts and wildflower patches: the mid distance (to ~115 m) of the steppe
   if (flora) {
     for (let v = 0; v < 4; v++) {
@@ -441,7 +490,7 @@ export function createCover({ renderer, ground, ph, scene, cards, flora = null }
         ground.fieldAt(x, z, fo); const dens = (p.kind === 'rock' ? fo[3] : fo[1]) * ds; if (p.aRnd[i * 4 + 2] < dens) vis++;
       }
       p.count = vis; inst += vis; tris += vis * p.tris;
-      if (p.kind === 'card') { /* cards: counted as instances only */ } else if (p.kind === 'blade') { tufts += vis; blades += vis * p.blades; } else if (p.kind === 'rock') rocks += vis; else twigs += vis;
+      if (p.kind === 'card' || p.kind === 'herb') { /* cards: counted as instances only */ } else if (p.kind === 'blade') { tufts += vis; blades += vis * p.blades; } else if (p.kind === 'rock') rocks += vis; else twigs += vis;
     }
     Object.assign(info, { tufts, blades, rocks, twigs, instances: inst, tris, tier });
   }

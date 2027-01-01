@@ -104,6 +104,7 @@ export function createQuestSim(q, o) {
   const still = (sec) => wait(sec);
   const CAPS = {
     q_journal() { q.begin(); still(0.8); },
+    q_fire() { q.jump('night'); q.state.hour = 20; q.place(437, -438, q.fire, -0.14); still(1.5); },
     q_read() { q.begin(); walk(q.BOOK, 2.2); q.interact(); },
     q_gnomon() { q.jump('gnomon'); walk(q.MONO, 0, () => q.dist(q.MONO) < 22); C.pitch = 0.12; still(0.3); },
     q_stone() { q.jump('gnomon'); walk(q.MONO, 0, () => q.dist(q.MONO) < q.monoR() - 0.3); q.interact(); },
@@ -170,7 +171,6 @@ export function createQuestSim(q, o) {
     // &t= sets the hour: caption and prompt readability
     q_caption() { const t = +(Q.get('t') || 10.5); q.jump(t >= 18.7 ? 'night' : 'free'); q.state.nwDone = true; q.state.hour = t; o.ctl.enemies()?.reset(); const l = q.marks.find((m) => m.id === 'sign').at[0]; q.place(l.x + 2.5, l.z + 3.2, l, -0.22); still(0.3); o.hud.toast('She is gone. Take a last reading at the Yellow Sign before the light goes long.', 9); },
     q_book_full() { q.jump('sign'); Object.assign(q.state, { survey: LANDMARKS.map((l) => l.id), spots: SPOTS.map((s) => s.id), notes: ['journal', 'stone', 'fragment'], day: 12 }); still(0.3); q.openBook(); const p = document.querySelector('#qRead .page'); say(`book ${innerWidth}x${innerHeight}: page ${p.clientWidth}x${p.clientHeight}, content height ${p.scrollHeight}, ${p.scrollHeight > p.clientHeight + 1 ? 'OVERFLOWS' : 'fits'}`); },
-    q_fire() { const t = +(Q.get('t') || 10.5), night = t >= 18.7; q.jump(night ? 'night' : 'free'); q.state.nwDone = true; q.state.hour = t; o.ctl.enemies()?.reset(); q.place(q.fire.x - 2.3, q.fire.z + 2.3, q.fire, -0.42); still(night ? 2.5 : 0.5); },
     q_caches() { q.jump('free'); q.state.nwDone = true; q.state.hour = +(Q.get('t') || 10.5); o.ctl.enemies()?.reset(); q.place(399, -401, { x: 399, z: -404 }, -0.72); [0, 1, 2].forEach((k) => { const m = createCache(k), x = 399 + (k - 1) * 0.75, z = -402.8; m.position.set(x, o.heightAt(x, z), z); o.scene.add(m); }); still(0.3); },
     q_dead() { q.jump('noon'); wait(3); immortal = false; state.player.hp = 0; bus.emit('player:hurt', { amount: 100, source: 'noonwife', hp: 0 }); },
   };

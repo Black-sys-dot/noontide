@@ -28,6 +28,8 @@ import { initCreatures } from './creatures.js';
 import { initFps } from '../fps/fps.js';
 import { readSettings } from '../fps/save.js';
 import { FLORA, loadFlora, createBirches } from './flora.js';
+import { loadBushes, createBushes } from './bushes.js'; // PLANTS
+import { loadStones, stoneProp, setGround, fieldBook } from './stones.js'; // STONES
 import createAudio from '../audio/audio.js';
 
 const Q = new URLSearchParams(location.search);
@@ -160,6 +162,7 @@ try {
     phTex('rock_boulder_dry/rock_boulder_dry_diff_2k.jpg', true),
     phTex('grass_ground/grass_ground_disp_2k.jpg', false), phTex('sand_01/sand_01_disp_2k.jpg', false),
   ]);
+  [ph.litter, ph.litterN] = await Promise.all([phTex('../flora/litter_albedo.png', true), phTex('../flora/litter_nt.png', false)]); // PLANTS: baked dry-steppe floor (tools/flora/bushes.py)
 } catch (e) { console.warn('[demo] polyhaven textures missing, terrain keeps the Modal textures', e); }
 {
   const tu = W.visual.terrain.texU;
@@ -173,9 +176,9 @@ try {
     if (!ph.soil) return;
     let f = sh.fragmentShader, miss = 0;
     const rep2 = (a, b) => { if (!f.includes(a)) { miss++; console.warn('[demo] terrain patch missed:', a.slice(0, 70)); return; } f = f.replace(a, b); };
-    sh.uniforms.uPhGrass = { value: ph.grass }; sh.uniforms.uPhGrassN = { value: ph.grassN }; sh.uniforms.uPhGrassH = { value: ph.grassH }; sh.uniforms.uPhSoilH = { value: ph.soilH };
+    sh.uniforms.uLitter = { value: ph.litter }; sh.uniforms.uLitterN = { value: ph.litterN }; sh.uniforms.uPhGrass = { value: ph.grass }; sh.uniforms.uPhGrassN = { value: ph.grassN }; sh.uniforms.uPhGrassH = { value: ph.grassH }; sh.uniforms.uPhSoilH = { value: ph.soilH };
     Object.assign(sh.uniforms, ground.uniforms);
-    rep2('uniform vec4 uTexMix;', 'uniform vec4 uTexMix; uniform sampler2D uPhGrass; uniform sampler2D uPhGrassN; uniform sampler2D uPhGrassH; uniform sampler2D uPhSoilH; varying vec2 vGrad;\n' + GROUND_GLSL + FIELD_GLSL + POM_GLSL);
+    rep2('uniform vec4 uTexMix;', 'uniform vec4 uTexMix; uniform sampler2D uPhGrass; uniform sampler2D uPhGrassN; uniform sampler2D uPhGrassH; uniform sampler2D uPhSoilH; uniform sampler2D uLitter; uniform sampler2D uLitterN; varying vec2 vGrad;\n' + GROUND_GLSL + FIELD_GLSL + POM_GLSL);
     { // vertex: micro-relief + sculpt (rises / hollows) displace the tile vertices; the analytic gradient is interpolated for lighting
       let v = sh.vertexShader;
       v = v.replace('attribute vec4 aBiome;', GROUND_GLSL + 'varying vec2 vGrad;\nattribute vec4 aBiome;');
@@ -206,6 +209,24 @@ try {
     t_alb = mix(t_alb, vec3(0.46, 0.30, 0.085), max(f1, f2) * 0.45 * t_near * (1.0 - soilK));
     t_alb = mix(t_alb, vec3(0.42, 0.34, 0.18), cr * 0.4 * t_near);
   }
+  { // PLANTS: real straw, crumbs and dead leaves underfoot (1.5 m tile, sampled twice and crossed so no repeat shows), a coarse echo of it to 70 m
+    float lK = (1.0 - smoothstep(10.0, 34.0, t_dv)) * (1.0 - smoothstep(0.34, 0.6, t_slope)), lP = smoothstep(uPathCfg.y * 0.6, uPathCfg.y * 1.5, t_pd);
+    float lM = smoothstep(16.0, 30.0, t_dv) * (1.0 - smoothstep(45.0, 95.0, t_dv));
+    vec2 lr = vec2(t_p.x * 0.8 - t_p.y * 0.6, t_p.x * 0.6 + t_p.y * 0.8);
+    float lW = smoothstep(0.42, 0.58, vn(t_p * 0.9 + 13.0));
+    vec3 lAvg = max(textureLod(uLitter, vec2(0.5), 12.0).rgb, vec3(0.02));
+    if (lK > 0.01) {
+      vec3 lc = mix(texture(uLitter, t_p * 0.66, -0.35).rgb, texture(uLitter, lr * 0.53 + 0.37, -0.35).rgb, lW);
+      t_alb *= mix(vec3(1.0), clamp(lc / lAvg, vec3(0.5), vec3(1.75)), lK * mix(0.25, 0.85, lP));
+    }
+    if (lM > 0.01) t_alb *= mix(1.0, clamp(dot(texture(uLitter, lr * 0.13).rgb, vec3(0.333)) / dot(lAvg, vec3(0.333)), 0.7, 1.35), lM * 0.8);
+    t_alb *= mix(vec3(1.0), vec3(1.05, 0.99, 0.90), lK); // keep it in the straw gold
+    // soft patches a few metres wide: straw-bleached, olive, and darker turned soil
+    float pA = vn(t_p * 0.23 + 2.0), pB = vn(t_p * 0.17 + 9.0), lF = (1.0 - smoothstep(60.0, 140.0, t_dv)) * lP;
+    t_alb = mix(t_alb, t_alb * vec3(1.18, 1.14, 1.05), smoothstep(0.58, 0.82, pA) * lF);
+    t_alb = mix(t_alb, t_alb * vec3(0.86, 0.91, 0.80), smoothstep(0.6, 0.84, pB) * lF);
+    t_alb = mix(t_alb, t_alb * vec3(0.80, 0.74, 0.72), smoothstep(0.62, 0.86, 1.0 - pA) * lF * 0.8);
+  }
   ${FLORA ? `{ // wheat drifts continue past the last card ring
     float wf = vn(t_p * 0.055) * 0.62 + vn(t_p * 0.17 + 7.0) * 0.28 + vn(t_p * 0.61 + 3.0) * 0.1;
     float wp = smoothstep(0.43, 0.57, wf) * (1.0 - smoothstep(0.16, 0.3, t_slope)), wk = wp * smoothstep(80.0, 112.0, t_dv);
@@ -224,6 +245,7 @@ diffuseColor.rgb = t_alb;`);
     vec3 dN = texture(uTexSoilN, t_p * 1.9).xyz * 2.0 - 1.0; vec3 dG = texture(uPhGrassN, t_p * 2.3 + 0.37).xyz * 2.0 - 1.0;
     float dF = (1.0 - smoothstep(8.0, 42.0, t_dist)) * (1.0 - t_reveal);
     nd.xz -= (dN.xy * 0.55 + dG.xy * 0.75) * dF;
+    nd.xz -= (texture(uLitterN, t_p * 0.66).xy * 2.0 - 1.0) * vec2(0.5, -0.5) * dF * (1.0 - smoothstep(8.0, 30.0, t_dist)); // PLANTS: litter relief
   }`);
     // steppe: photographic dust + straw tufts at two scales (meso 3.7 m, macro 24 m) on top of the procedural macro tone
     rep2('t_steppe *= detailMul(tx, texAvg(uTexSoil), 0.95) * detailMul(txB, texAvg(uTexSoil), 0.45);', `{
@@ -388,32 +410,55 @@ function footClearance(root, q) {
   const c = [...low.values()].filter((p) => p.y < box.min.y + 0.3 * H).map((p) => p.y - heightAt(p.x, p.z)).sort((a, b) => a - b);
   return c.length ? c[Math.min(c.length - 1, Math.floor(q * c.length))] : 0;
 }
+/* CAMP: the tent GLB carries a camp table with a lantern beside its left wall: drop those triangles (indices only, so the
+   bounding box, the placement and the collider stay as they were). Coordinates are the model's own metres. */
+function cutTable(root) {
+  root.updateMatrixWorld(true);
+  const v = new THREE.Vector3();
+  root.traverse((o) => {
+    if (!o.isMesh || !o.geometry.index) return;
+    const g = o.geometry.clone(), p = g.attributes.position, ix = g.index, out = [];
+    for (let t = 0; t < ix.count; t += 3) {
+      let table = true;
+      for (let k = 0; k < 3; k++) { v.fromBufferAttribute(p, ix.getX(t + k)).applyMatrix4(o.matrixWorld); table &&= v.x < -1.62 && v.z > -0.92 && v.z < 1.08; }
+      if (!table) out.push(ix.getX(t), ix.getX(t + 1), ix.getX(t + 2));
+    }
+    console.warn(`[camp] tent: ${(ix.count - out.length) / 3} table triangles removed`);
+    g.setIndex(out); o.geometry = g;
+  });
+}
 /**
  * o: {x, z, h | len, yaw, kind, key, collide:r factor, lie:bool, sink, name}. Finished GLB fronts are -Z: inner wrapper yaw PI so the front is +Z, then `yaw`
  * turns the +Z front to a direction (see faceYaw). h = fit by height (m), len = fit by longest horizontal side (m).
  */
 async function addProp(id, o) {
-  const g = await realGLB(id);
+  const own = o.name === 'book' && stones ? fieldBook() : stoneProp(stones, id, o); // STONES: boulders, cairns, fallen sundial and camera come from the baked family
+  const g = own ? own.group : await realGLB(id);
   if (!g) { skipped.push(id); return null; }
-  tuneObject(g, o.kind || 'stone');
+  if (!own) tuneObject(g, o.kind || 'stone');
+  if (id === 'expedition_tent') cutTable(g);
   g.updateMatrixWorld(true);
   const bb = new THREE.Box3().setFromObject(g), sz = bb.getSize(new THREE.Vector3());
-  const s = o.h ? o.h / Math.max(sz.y, 1e-3) : o.len / Math.max(sz.x, sz.z, 1e-3);
+  const s = own ? (own.metres ? 1 : o.h / own.fitH) : o.h ? o.h / Math.max(sz.y, 1e-3) : o.len / Math.max(sz.x, sz.z, 1e-3); // STONES
   g.scale.multiplyScalar(s); g.updateMatrixWorld(true); bb.setFromObject(g);
-  g.position.set(-(bb.min.x + bb.max.x) / 2, -bb.min.y, -(bb.min.z + bb.max.z) / 2);
+  if (!own) g.position.set(-(bb.min.x + bb.max.x) / 2, -bb.min.y, -(bb.min.z + bb.max.z) / 2); // STONES: the family's origin is its foot
   const inner = new THREE.Group(); inner.rotation.y = Math.PI; inner.add(g);
   const root = new THREE.Group(); root.rotation.order = 'YXZ'; root.add(inner); root.rotation.y = o.yaw || 0; if (o.lie) root.rotation.x = -Math.PI / 2 * (o.lie === true ? 0.92 : o.lie);
-  if (o.pitch) root.rotation.x += o.pitch; if (o.roll) root.rotation.z += o.roll;
+  if (o.pitch && !own?.authored) root.rotation.x += o.pitch; if (o.roll) root.rotation.z += o.roll;
   root.position.set(o.x, 0, o.z); scene.add(root); root.updateMatrixWorld(true);
   const wb = new THREE.Box3().setFromObject(root), ws = wb.getSize(new THREE.Vector3());
   const gy = groundMin(o.x, o.z, Math.min(Math.max(ws.x, ws.z) * 0.32, 14));
   root.position.y = gy - wb.min.y - (o.sink ?? 0.03); root.updateMatrixWorld(true);
+  if (own) { root.position.y = gy - (own.authored ? 0.03 : o.sink ?? 0.03); root.updateMatrixWorld(true); } // STONES
   // the box minimum is wrong for pitched / rolled meshes on slopes: push down until the real underside meets the drawn terrain
-  { const c = footClearance(root, o.bury ?? 0.4); if (c > -0.04) { root.position.y -= c + 0.04; root.updateMatrixWorld(true); } }
+  if (!own?.authored) { const c = footClearance(root, o.bury ?? 0.4); if (c > -0.04) { root.position.y -= c + 0.04; root.updateMatrixWorld(true); } }
   wb.setFromObject(root);
   // o.onto: stand it on top of an already placed prop (the field book on the tent's camp table); `lift` = how far above its ground seat that is
   let lift = 0;
   if (o.onto && placed.has(o.onto)) { const hit = new THREE.Raycaster(new THREE.Vector3(o.x, wb.max.y + 3, o.z), new THREE.Vector3(0, -1, 0)).intersectObject(placed.get(o.onto).root, true)[0]; if (hit && hit.point.y - gy < 1) { lift = hit.point.y - wb.min.y; root.position.y += lift; root.updateMatrixWorld(true); wb.setFromObject(root); } }
+  if (own?.metres) { const ray = new THREE.Raycaster(), seat = placed.get(o.onto)?.root; let top = -1e9; for (const [dx, dz] of [[0, 0], [0.09, 0.09], [-0.09, 0.09], [0.09, -0.09], [-0.09, -0.09]]) { ray.set(new THREE.Vector3(o.x + dx, wb.max.y + 3, o.z + dz), new THREE.Vector3(0, -1, 0)); const h = seat && ray.intersectObject(seat, true)[0]; if (h) top = Math.max(top, h.point.y); } if (top > -1e9) { const dy = top - 0.006 - wb.min.y; root.position.y += dy; lift += dy; root.updateMatrixWorld(true); wb.setFromObject(root); } } // CAMP: the book rests on the highest point of its stone under it
+  if (own && !own.metres) setGround(root, heightAt); // STONES
+  if (own) { const c = Math.abs(Math.cos(o.yaw || 0)), n = Math.abs(Math.sin(o.yaw || 0)), [fx, fy, fz] = own.foot; ws.set((c * fx + n * fz) * o.h, fy * o.h, (n * fx + c * fz) * o.h); } // STONES: same footprint as the old model
   if (!o.onto) addStaticCaster(root);
   if (!o.noBlob && Math.max(ws.x, ws.z) < 3.2) addBlob(o.x, o.z, Math.max(ws.x * 0.34, 0.22), Math.max(ws.z * 0.34, 0.22), 0.42, root.rotation.y); // small things only: landmarks get sun shadow + SSAO
   const info = { id, root, x: o.x, z: o.z, y: root.position.y, size: ws, box: wb, scale: s, lift };
@@ -435,6 +480,7 @@ function addBirch(o) { // grove birches: same spots and heights as the old props
   return { size: { x: c * a + n * b, z: n * a + c * b } };
 }
 setMsg('placing the landmarks...');
+const stones = ph.rock && Q.get('stones') !== '0' ? await loadStones({ detail: ph.rock, aniso: maxAniso }).catch((e) => { console.warn('[stones] missing', e); return null; }) : null; // STONES
 const T = CAMP, tentYaw = layout.tentYaw, campAt = layout.campAt;
 const rubbleDiscs = [];
 for (const { id, o } of layout.props) {
@@ -443,20 +489,24 @@ for (const { id, o } of layout.props) {
   const r = THREE.MathUtils.clamp(0.5 * Math.sqrt(inf.size.x * inf.size.z) * (o.rubbleR ?? 0.8), 0.35, 16), k = o.rubble ?? o.ao;
   ground.addDisc(o.x, o.z, r, Math.min(k, 1)); if (o.rubble) rubbleDiscs.push({ x: o.x, z: o.z, r, k: o.rubble });
 }
-{ // fire ring: a charred patch and a ring of stones, seats (two boulders) and the tent entrance around it
+{ // fire ring: a charred patch and a ring of stones, the seat and the tent entrance around it
   const f = layout.fire; ground.addDisc(f.x, f.z, 0.8, 1); rubbleDiscs.push({ x: f.x, z: f.z, r: 0.8, k: 0.8 }); addBlob(f.x, f.z, 1.15, 1.15, 0.95);
 }
 let rubbleN = 0;
-if (ph.rock) rubbleN = makeRubble({ scene, ground, ph, discs: rubbleDiscs }); // pebble / stone rings around every landmark base
-const scatter = makeScatter({ scene, ground, rig, discs: ground.discs, birches, camera });
+if (ph.rock) rubbleN = makeRubble({ scene, ground, ph, discs: rubbleDiscs, stones }); // pebble / stone rings around every landmark base
+// CAMP: the scatter skips anything inside a disc BEFORE it draws its turn, so the removed camp props (theodolite, field camera, second
+// seat, camp cairn, old fire ring) keep their discs there: every rock, shrub and collider on the map stays where it was
+const CAMP_GHOSTS = [[436.7673, -448.4983, 0.5053], [437.5788, -443.0585, 0.384], [443.9224, -441.3356, 0.35], [450.3606, -443.9946, 0.5532], [442.1651, -443.7629, 0.8]].map(([x, z, r]) => ({ x, z, r }));
+const bushData = await loadBushes(renderer), bushes = createBushes({ scene, rig, ground, data: bushData }); // PLANTS
+const scatter = makeScatter({ scene, ground, rig, discs: ground.discs.filter((d) => d.x !== layout.fire.x || d.z !== layout.fire.z).concat(CAMP_GHOSTS), birches, camera, bushes, stones });
 scatter.occluders.push(...groveOccluders);
 for (const o of scatter.occluders) colliders.push({ x: o.x, z: o.z, r: o.r }); // trunks and big rocks block walking
 // near-camera 3D ground cover (grass tufts, stalks, pebbles, stones, twigs): see grass.js. Quality tier scales the instance count.
 const cards = {};
-for (const [k, f] of [...(FLORA ? [] : [['wheat', 'wheat_clump/wheat_clump_atlas_1024.png']]), ['flowers', 'steppe_wildflowers/steppe_wildflowers_atlas_1024.png']]) {
+for (const [k, f] of (FLORA ? [] : [['wheat', 'wheat_clump/wheat_clump_atlas_1024.png'], ['flowers', 'steppe_wildflowers/steppe_wildflowers_atlas_1024.png']]) /* PLANTS: the blurry painted flower cards are gone */) {
   try { const t = await texLoader.loadAsync(config.ASSET_BASE + f); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = Math.min(8, aniso); cards[k] = t; } catch (e) { console.warn('[demo] no', f); }
 }
-const cover = ph.grass && ph.soil && ph.rock ? createCover({ renderer, ground, ph, scene, cards, flora }) : null;
+const cover = ph.grass && ph.soil && ph.rock ? createCover({ renderer, ground, ph, scene, cards, flora, herbs: bushData.leafA }) : null;
 if (cover) { cover.setQuality(state.settings.quality); bus.on(EV.QUALITY_CHANGE, () => cover.setQuality(quality.preset)); }
 const fieldCam = { x: 1e9, z: 1e9 };
 
@@ -536,7 +586,7 @@ function buildViews() {
   // 1  the Gnomon: standing on the trail, cairns on alternating sides lead the eye up the rise to the monolith
   const mo = at('monolith');
   if (mo) v('The Gnomon', [398.5, gy(398.5, -402, 1.55), -402], [MONO.x - 1, mo.y + mo.size.y * 0.38, MONO.z], 402, -422, [MONO.x, MONO.z], 60);
-  // 2  the camp nestled in its hollow: tent, fire ring and seats, theodolite aimed at the Gnomon, field camera aimed at the colossus
+  // 2  the camp nestled in its hollow: tent, fire ring, seat and field book
   const te = at('tent');
   if (te) { const c = [CAMP.x - 12.5, 0, CAMP.z + 11]; c[1] = gy(c[0], c[2], 1.9); const sp = campAt(3.4, 8.6); v("The Surveyors' camp", c, [CAMP.x - 1.5, te.y + 0.7, CAMP.z + 1.5], sp.x, sp.z, [CAMP.x, CAMP.z], 56); }
   // 3  the Yellow Sign with Glarekin lurking in the grass beyond it
@@ -709,10 +759,10 @@ function frame(now) {
   stepCreatures(dt, tNow);
   { const cp = camera.position, jump = Math.hypot(cp.x - fieldCam.x, cp.z - fieldCam.z) > 24; ground.update(cp.x, cp.z, jump ? 1e9 : 8); if (jump || ground.dirty) { fieldCam.x = cp.x; fieldCam.z = cp.z; }
     scatter.update(cp); cover?.update(cp, P, 1, dt); if (C.free) { const wf = C.free.fov || 62; if (camera.fov !== wf) { camera.fov = wf; camera.updateProjectionMatrix(); } } }
-  const benchT = bench ? performance.now() : 0;
+  const benchT = bench ? performance.now() : 0; if (bench) { renderer.info.autoReset = false; renderer.info.reset(); } // STONES: count a whole frame
   updateEnv(state.time.hour); mm.update(dt, tNow); live?.update(dt); live?.applyShake(tNow); fps?.update(dt); demoLights(); R.draw(dt); fps?.drawViewmodel();
   if (bench && shotArmed && shotFrames >= 60) { const gl = renderer.getContext(); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, benchPx); bench.push(performance.now() - benchT); }
-  if (bench && shotFrames === num('warm', 40) - 1) { const s = [...bench].sort((a, b) => a - b); console.warn(`[bench] frames ${s.length} mean ${(s.reduce((a, b) => a + b, 0) / s.length).toFixed(2)} median ${s[s.length >> 1].toFixed(2)} p95 ${s[Math.floor(s.length * 0.95)].toFixed(2)} ms`); }
+  if (bench && shotFrames === num('warm', 40) - 1) { const s = [...bench].sort((a, b) => a - b); console.warn(`[info] calls ${renderer.info.render.calls} tris ${renderer.info.render.triangles}`); console.warn(`[bench] frames ${s.length} mean ${(s.reduce((a, b) => a + b, 0) / s.length).toFixed(2)} median ${s[s.length >> 1].toFixed(2)} p95 ${s[Math.floor(s.length * 0.95)].toFixed(2)} ms`); }
   if (SHOT && shotArmed && ++shotFrames === num('warm', 40)) shotFinish();
   if (DEBUG && ((tNow * 4) | 0) !== (((tNow - dt) * 4) | 0)) { const r = renderer.info; dbgEl.textContent = `${(1000 / fpsEma).toFixed(0)} fps  ${fpsEma.toFixed(1)} ms\n${quality.gpu}\ncalls ${r.render.calls}  tris ${(r.render.triangles / 1000).toFixed(0)}k  tex ${r.memory.textures}\ntier ${quality.preset}  hour ${state.time.hour.toFixed(2)}${cover ? '\n' + cover.summary() : ''}`; }
 }

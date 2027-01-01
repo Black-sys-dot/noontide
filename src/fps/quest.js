@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { bus } from '../core/bus.js';
 import { EV } from '../core/events.js';
-import { MONO, CAMP, SKULL, KING } from '../demo/dressing.js';
+import { MONO, CAMP, SKULL, KING, buildLayout } from '../demo/dressing.js';
 import { NOONWIFE } from '../monsters/noonwife.js';
 import { SAINT } from '../monsters/hollowSaint.js';
 import { KING as KING_CFG } from '../monsters/king.js';
@@ -117,7 +117,7 @@ export function createQuest(o) {
   function drop(pos) { const s = mkGlow(0.55); s.visible = true; s.position.set(pos.x, heightAt(pos.x, pos.z) + 0.5, pos.z); drops.push({ s, t: 0 }); }
 
   // the lantern-lit camp: one warm light by the fire ring (always in the scene so nothing recompiles) and a few embers
-  const fire = (() => { const a = at('seat0'), b = at('seat1'); return a && b ? { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 } : { x: CAMP.x, z: CAMP.z + 4.6 }; })();
+  const fire = buildLayout().fire; // the camp's fire spot (dressing.js)
   const lamp = new THREE.PointLight(0xffa552, 0, 30, 1.5); lamp.position.set(fire.x, heightAt(fire.x, fire.z) + 1.3, fire.z); scene.add(lamp);
   const campfire = createCampfire(scene, fire.x, heightAt(fire.x, fire.z), fire.z);
   const halo = mkGlow(1.5); halo.position.set(fire.x, heightAt(fire.x, fire.z) + 0.4, fire.z);
@@ -125,7 +125,7 @@ export function createQuest(o) {
   function setLamp(k, t = 0) {
     lamp.intensity = 20 * k * (1 + 0.07 * Math.sin(t * 11) + 0.05 * Math.sin(t * 23));
     campfire.update(k, t); halo.visible = k > 0.02; halo.material.opacity = 0.1 * k * (1 + 0.2 * Math.sin(t * 13));
-    bookLamp.visible = k > 0.02; bookLamp.material.opacity = 0.65 * k;
+    bookLamp.visible = false; // the table lantern left with the table: no glow without a lamp (the journal glint marks the book)
   }
 
   // hidden supplies: the field-book satchel tucked behind cairns, boulders and birches

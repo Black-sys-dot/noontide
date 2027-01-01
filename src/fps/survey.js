@@ -2,8 +2,8 @@
 export const SURVEY_SEC = 2.5;
 /** `props`: names of placed props that count (the nearest one is used); `point`: a fixed spot. `reach` is measured from the centre. */
 export const LANDMARKS = [
-  { id: 'camp', name: 'Camp Zero', props: ['tent', 'theodolite'], reach: 6 },
-  { id: 'cairns', name: 'The cairns', props: ['cairn0', 'cairn1', 'cairn2', 'cairn3', 'cairn4', 'cairn5', 'cairn6', 'cairn7', 'cairnCamp', 'kingCairn'], reach: 3.5 },
+  { id: 'camp', name: 'Camp Zero', props: ['tent'], reach: 6 },
+  { id: 'cairns', name: 'The cairns', props: ['cairn0', 'cairn1', 'cairn2', 'cairn3', 'cairn4', 'cairn5', 'cairn6', 'cairn7', 'kingCairn'], reach: 3.5 },
   { id: 'gnomon', name: 'The First Gnomon', props: ['monolith'], reach: 7.5 },
   { id: 'fallen', name: 'The fallen monolith', props: ['fallen'], reach: 6 },
   { id: 'sign', name: 'The Yellow Sign stone', props: ['sign'], reach: 4.5 },
@@ -32,7 +32,7 @@ export const SPOTS = [
   { id: 's3', point: [354.9, -412.5], rule: 2 },
   { id: 's4', at: 'bo0', off: [1.7, 1.2], rule: 3 },
   { id: 's5', point: [344.8, -470], rule: 5 },
-  { id: 's6', at: 'cairnCamp', off: [1.6, 0.6], rule: 6 },
+  { id: 's6', point: [467.2, -462.8], rule: 6 }, // behind the birch on the camp rim
   { id: 's7', point: [487.4, -474.4], rule: 7 },
   { id: 's8', at: 'bo3', off: [1.7, 1.1], rule: 8 },
   { id: 's9', at: 'bo5', off: [1.7, 0.9], rule: 9 },
